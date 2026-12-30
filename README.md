@@ -29,6 +29,11 @@ GitHub Pages 不能設定多執行緒所需的標頭，由 `public/coi-sw.js` �
 
 ## 授權
 
+本專案自己的程式碼採用 [PolyForm Noncommercial 1.0.0](./LICENSE)：可檢視、修改及用於非商業用途，**不得商用**。
+需要商業授權請在 GitHub 開 issue 聯絡。
+
+第三方元件不在上述範圍，各自適用原授權（見 [NOTICE](./NOTICE)）：
+
 - Furedo-TTS：Furedo Community License 1.0。集團年營收超過新台幣一億元的商業使用須另取得授權；介面須顯示 Built with Furedo-TTS。
 - SenseVoiceSmall：FunASR Model License，須標示來源與模型名稱。
 - Mozilla 翻譯模型與引擎：MPL-2.0。Hy-MT3：Apache-2.0。

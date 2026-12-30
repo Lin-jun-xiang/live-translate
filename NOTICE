@@ -1,0 +1,12 @@
+Required Notice: Copyright 2026 Lin-jun-xiang (https://github.com/Lin-jun-xiang)
+
+The PolyForm Noncommercial License 1.0.0 in LICENSE covers this project's own code only.
+Third-party components keep their own licenses:
+
+- public/furedo/            Furedo-TTS-1-Nano, Furedo Community License 1.0 (public/furedo/LICENSE, NOTICE)
+- src/vendor/bergamot/      Mozilla Bergamot engine, MPL-2.0 (https://mozilla.org/MPL/2.0/);
+                            source: https://github.com/mozilla/translations, local edits are marked "live-translate"
+- public/mt/ (at build)     Mozilla translation models, MPL-2.0
+- SenseVoiceSmall           FunASR Model License, downloaded by the browser from Hugging Face
+- Hy-MT3-1.8B (optional)    Apache-2.0, downloaded by the browser from Hugging Face
+- npm dependencies          see each package
