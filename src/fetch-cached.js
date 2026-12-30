@@ -20,6 +20,7 @@ export async function fetchCached(url, onProgress) {
       bytes.set(data, loaded); loaded += data.length; parts++;
     }
     if (loaded === bytes.length) return bytes;
+    if (bytes.length <= RESUMABLE) loaded = parts = 0; // leftovers with an unreliable length: fetch again from the start
   }
 
   const res = await fetch(url, loaded ? { headers: { Range: `bytes=${loaded}-` } } : {});
