@@ -1,5 +1,6 @@
 import { Converter } from "opencc-js/cn2t";
 import { isEcho } from "./echo.js";
+import { createFace } from "./face.js";
 import { createOrb } from "./orb.js";
 
 const $ = (id) => document.getElementById(id);
@@ -82,6 +83,7 @@ async function loadEngine(engine, a, b, opening) {
 const turns = new Map(), played = [];
 let nextId = 0, cfg = null, micStart = 0;
 let heard = ""; // language of the previous partial
+const history = []; // every turn on screen, for the face-to-face view
 const partial = Object.assign(document.createElement("p"), { id: "partial" });
 const wall = (sample) => micStart + sample / 16; // audio clock -> performance.now()
 const heardOurselves = ({ text, lang, start, end }) => isEcho(zhTW(text, lang), wall(start), wall(end), played);
@@ -99,7 +101,9 @@ function onFinal(m) {
   src.textContent = text; src.lang = BCP[from]; dst.lang = BCP[to];
   meta.firstChild.textContent = `${LANGS[from]} → ${LANGS[to]}`;
   $("log").insertBefore(el, partial);
-  turns.set(id, { el, to, since: cfg.live ? wall(m.end) : stoppedAt });
+  const item = { from, to, src: text };
+  history.push(item);
+  turns.set(id, { el, item, to, since: cfg.live ? wall(m.end) : stoppedAt });
   scroll();
   if (cfg.engine === "chrome") {
     const t = performance.now();
@@ -110,7 +114,7 @@ function onTranslated({ id, text, ms }) {
   const turn = turns.get(id);
   if (!/[\p{L}\p{N}]/u.test(text)) return onError({ id, message: "翻譯不出來，請換個說法" });
   turn.text = zhTW(text, turn.to); turn.mt = ms;
-  turn.el.children[1].textContent = turn.text;
+  turn.el.children[1].textContent = turn.item.dst = turn.text;
   scroll();
   // Catch up when speech output lags behind the speaker.
   const backlog = playHead - outCtx.currentTime;
@@ -118,9 +122,9 @@ function onTranslated({ id, text, ms }) {
 }
 function onError({ id, message }) {
   const turn = turns.get(id);
-  if (turn) { turn.el.children[1].textContent = `（${message}）`; turns.delete(id); } else status(message, true);
+  if (turn) { turn.el.children[1].textContent = `（${message}）`; turn.item.failed = !turn.item.dst; turns.delete(id); drawFace(); } else status(message, true);
 }
-const scroll = () => { const m = $("log").parentElement; m.scrollTop = m.scrollHeight; };
+const scroll = () => { const m = $("log").parentElement; m.scrollTop = m.scrollHeight; drawFace(); };
 
 const onAsr = ({ data }) => {
   if (data.type === "progress") progress(data);
@@ -128,6 +132,7 @@ const onAsr = ({ data }) => {
   else if (data.type === "partial") {
     const show = cfg && data.text && !(cfg.live && heardOurselves(data));
     partial.textContent = show ? zhTW(data.text, data.lang) : "";
+    partial.lang = show ? data.lang : "";
     if (show && phone && cfg.engine === "bergamot") {
       if (data.lang === heard) mt.postMessage({ type: "prepare", from: heard, to: heard === cfg.a ? cfg.b : cfg.a }); // same language twice: get ready
       heard = data.lang;
@@ -136,7 +141,7 @@ const onAsr = ({ data }) => {
   }
   else if (data.type === "speech") onSpeech(data.on);
   else if (data.type === "final") onFinal(data);
-  else if (data.type === "flushed") { partial.textContent = ""; finishing = false; if (!cfg.live) status(data.empty ? "沒有聽到說話，請再試一次" : ""); }
+  else if (data.type === "flushed") { partial.textContent = ""; finishing = false; drawFace(); if (!cfg.live) status(data.empty ? "沒有聽到說話，請再試一次" : ""); }
   else if (data.type === "error") onError(data);
 };
 asr.onmessage = onAsr;
@@ -180,8 +185,9 @@ function playNow({ id, pcm, ms }) {
   const lag = turn.el.querySelector(".lag");
   lag.textContent = `· ${((from - turn.since) / 1000).toFixed(1)} 秒`;
   lag.title = `翻譯 ${turn.mt.toFixed(0)} ms，語音 ${ms.toFixed(0)} ms，排隊 ${wait.toFixed(0)} ms`;
-  setTimeout(() => turn.el.classList.add("playing"), wait);
-  node.onended = () => { sounding.delete(node); turn.el.classList.remove("playing"); turns.delete(id); };
+  const mark = (on) => { turn.el.classList.toggle("playing", on); turn.item.playing = on; drawFace(); };
+  const begin = setTimeout(mark, wait, true);
+  node.onended = () => { clearTimeout(begin); sounding.delete(node); mark(false); turns.delete(id); };
 }
 
 // ---------- microphone ----------
@@ -297,6 +303,8 @@ $("settings").onclick = () => {
 $("clear").onclick = () => {
   stopPlayback();
   for (const el of $("log").querySelectorAll(".turn")) el.remove();
+  history.length = 0;
+  drawFace();
   if (!mic) { document.body.classList.remove("talk"); status(""); }
 };
 $("first").hidden = !!localStorage.loaded;
@@ -307,11 +315,37 @@ if (sessionStorage.busy) {
 }
 addEventListener("pagehide", () => { delete sessionStorage.busy; });
 
+// ---------- face to face ----------
+const face = createFace([...document.querySelectorAll("#face .half")], LANGS, BCP);
+const sides = () => [$("b").value, $("a").value]; // upper half, lower half
+function drawFace() {
+  if (!$("face").hidden) face.draw(sides(), history, partial.textContent ? { lang: partial.lang, text: partial.textContent } : null);
+}
+function faceStatus() {
+  if ($("face").hidden) return;
+  const text = $("status").textContent, error = $("status").classList.contains("error");
+  const state = loading ? "loading" : mic ? (micOff() ? "speaking" : cfg.live ? "listening" : "recording")
+    : finishing || turns.size ? (isPlaying(0) ? "speaking" : "thinking") : "idle";
+  face.status(sides(), state, loading || error || (state === "idle" && text !== "已停止") ? text || (localStorage.loaded ? "" : $("first").textContent) : "", error);
+}
+function showFace(on) {
+  document.body.classList.toggle("facing", on);
+  $("face").hidden = !on;
+  (on ? $("middle") : $("stage")).prepend($("mic")); // the same orb moves between the two views
+  if (on) { drawFace(); faceStatus(); } else scroll();
+}
+// The phone's back gesture leaves this view instead of the page.
+$("faceOn").onclick = () => { window.history.pushState({ face: true }, ""); showFace(true); };
+$("faceOff").onclick = () => window.history.back();
+$("faceClear").onclick = () => $("clear").click();
+addEventListener("popstate", (e) => showFace(!!e.state?.face));
+
 // ---------- orb ----------
 let listeningText = "", wasOff = false;
 if (localStorage.half ?? (phone ? "1" : "")) $("half").checked = true;
 $("half").onchange = () => { localStorage.half = $("half").checked ? "1" : ""; release(); };
 setInterval(() => { // tell people when it is their turn
+  faceStatus();
   if (!mic) { wasOff = false; return; }
   const off = micOff();
   if (off !== wasOff) status(off ? "播放翻譯中，請稍候再說" : listeningText);
@@ -335,6 +369,7 @@ function orbState() {
   if ((turns.size || finishing) && !(mic && loudness(mic.meter) > 0.35)) return "thinking";
   return mic ? "listening" : "idle";
 }
+if (window.history.state?.face) showFace(true); // the page was reloaded in this view
 const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0));
 $("mic").classList.toggle("flat", !drawn);
 
