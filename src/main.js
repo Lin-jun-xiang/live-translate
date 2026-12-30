@@ -86,9 +86,11 @@ function onFinal(m) {
   if (cfg.live && heardOurselves(m)) return;
   const from = m.lang, to = from === cfg.a ? cfg.b : cfg.a, id = nextId++, el = document.createElement("article");
   const text = fixTimes(zhTW(m.text, from), from);
-  el.className = `turn ${from === cfg.a ? "a" : "b"}`;
-  el.innerHTML = '<p class="src"></p><p class="dst">…</p><p class="meta"></p>';
-  el.children[0].textContent = text; el.children[0].lang = BCP[from]; el.children[1].lang = BCP[to];
+  el.className = "turn";
+  el.innerHTML = '<p class="src"></p><p class="dst">…</p><p class="meta"><span></span> <span class="lag"></span></p>';
+  const [src, dst, meta] = el.children;
+  src.textContent = text; src.lang = BCP[from]; dst.lang = BCP[to];
+  meta.firstChild.textContent = `${LANGS[from]} → ${LANGS[to]}`;
   $("log").insertBefore(el, partial);
   turns.set(id, { el, to, since: cfg.live ? wall(m.end) : stoppedAt });
   scroll();
@@ -110,14 +112,13 @@ function onError({ id, message }) {
   const turn = turns.get(id);
   if (turn) { turn.el.children[1].textContent = `（失敗：${message}）`; turns.delete(id); } else status(message, true);
 }
-const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
+const scroll = () => { const m = $("log").parentElement; m.scrollTop = m.scrollHeight; };
 
 asr.onmessage = ({ data }) => {
   if (data.type === "progress") progress(data);
   else if (data.type === "partial") {
     const show = cfg && data.text && !(cfg.live && heardOurselves(data));
     partial.textContent = show ? zhTW(data.text, data.lang) : "";
-    partial.className = show && data.lang === cfg.b ? "b" : "a";
     scroll();
   }
   else if (data.type === "final") onFinal(data);
@@ -143,8 +144,9 @@ function play({ id, pcm, ms }) {
   playHead = at + buffer.duration;
   played.push({ text: turn.text, from, to: from + buffer.duration * 1000 });
   if (played.length > 20) played.shift();
-  turn.el.children[2].textContent = `延遲 ${((from - turn.since) / 1000).toFixed(1)} 秒`;
-  turn.el.children[2].title = `翻譯 ${turn.mt.toFixed(0)} ms，語音 ${ms.toFixed(0)} ms，排隊 ${wait.toFixed(0)} ms`;
+  const lag = turn.el.querySelector(".lag");
+  lag.textContent = `· ${((from - turn.since) / 1000).toFixed(1)} 秒`;
+  lag.title = `翻譯 ${turn.mt.toFixed(0)} ms，語音 ${ms.toFixed(0)} ms，排隊 ${wait.toFixed(0)} ms`;
   setTimeout(() => turn.el.classList.add("playing"), wait);
   node.onended = () => { sounding.delete(node); turn.el.classList.remove("playing"); turns.delete(id); };
 }
@@ -152,7 +154,12 @@ function play({ id, pcm, ms }) {
 // ---------- microphone ----------
 const LOCKED = ["a", "b", "engine"], modes = [...document.querySelectorAll("[name=mode]")];
 const isLive = () => modes[0].checked;
-const idleLabel = () => { $("micLabel").textContent = isLive() ? "開始翻譯" : "開始錄音"; };
+/** The orb and the button below it do the same thing. */
+const triggers = [$("mic"), $("action")];
+const label = (text) => { $("micLabel").textContent = text; $("mic").setAttribute("aria-label", text); };
+const enable = (on) => { for (const t of triggers) t.disabled = !on; };
+const pressed = (on) => { for (const t of triggers) t.setAttribute("aria-pressed", on); };
+const idleLabel = () => { label(isLive() ? "開始翻譯" : "開始錄音"); $("hint").textContent = isLive() ? "雙方直接說話，邊聽邊唸出翻譯。" : "說完再按一次，才唸出翻譯。"; };
 const lock = (on) => { for (const el of [...LOCKED.map($), ...modes]) el.disabled = on; };
 if (localStorage.mode === "record") modes[1].checked = true;
 for (const m of modes) m.onchange = () => { localStorage.mode = m.value; idleLabel(); };
@@ -175,7 +182,7 @@ async function start() {
   const a = $("a").value, b = $("b").value, want = $("engine").value;
   const opening = want === "chrome" ? openChromeTranslators(a, b) : null;
   opening?.catch(() => {}); // handled in loadEngine
-  $("mic").disabled = true; $("bar").hidden = false; status("準備模型中…");
+  enable(false); $("bar").hidden = false; status("準備模型中…");
   loading = true;
   stopPlayback();
   let stream;
@@ -186,7 +193,7 @@ async function start() {
     if (engine === "again") {
       stream.getTracks().forEach((t) => t.stop());
       status("第一個語言包已就緒，請再按一次以下載另一個方向（只需一次）");
-      loading = false; $("mic").disabled = false; $("bar").hidden = true;
+      loading = false; enable(true); $("bar").hidden = true;
       return;
     }
     cfg = { a, b, engine, live: isLive() };
@@ -205,18 +212,18 @@ async function start() {
     meter.fftSize = 512;
     input.connect(node); input.connect(meter);
     mic = { ctx, stream, meter, lock: await navigator.wakeLock?.request("screen").catch(() => null) };
-    $("log").querySelector(".hint")?.remove();
+    document.body.classList.add("talk");
     $("log").append(partial);
-    status(cfg.live ? `聆聽中，說${LANGS[a]}或 ${LANGS[b]} 都可以` : "錄音中，說完再按一次");
+    status(cfg.live ? `聆聽中，${LANGS[a]}、${LANGS[b]} 都可以說` : "錄音中，說完再按一次");
     $("status").title = `辨識：${info.device}，翻譯：${engine}`;
-    $("mic").setAttribute("aria-pressed", "true"); $("micLabel").textContent = cfg.live ? "停止" : "結束並翻譯";
+    pressed(true); label(cfg.live ? "停止" : "結束並翻譯");
     lock(true);
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop());
     status(e.name === "NotAllowedError" ? "沒有麥克風權限，請在瀏覽器網址列允許後再試。" : `啟動失敗：${e.message}`, true);
   }
   loading = false;
-  $("mic").disabled = false; $("bar").hidden = true;
+  enable(true); $("bar").hidden = true;
 }
 function stop() {
   stoppedAt = performance.now();
@@ -224,10 +231,20 @@ function stop() {
   asr.postMessage({ type: "stop" });
   finishing = true;
   status(cfg.live ? "已停止" : "翻譯中…");
-  $("mic").setAttribute("aria-pressed", "false"); idleLabel();
+  pressed(false); idleLabel();
   lock(false);
 }
-$("mic").onclick = () => (mic ? stop() : start());
+for (const t of triggers) t.onclick = () => (mic ? stop() : start());
+$("settings").onclick = () => {
+  const open = $("panel").hidden;
+  $("panel").hidden = !open; $("settings").setAttribute("aria-expanded", open);
+};
+$("clear").onclick = () => {
+  stopPlayback();
+  for (const el of $("log").querySelectorAll(".turn")) el.remove();
+  if (!mic) { document.body.classList.remove("talk"); status(""); }
+};
+$("first").hidden = !!localStorage.loaded;
 
 // ---------- orb ----------
 let finishing = false; // stopped, but the last words are still being recognised
@@ -248,7 +265,9 @@ function orbState() {
   if ((turns.size || finishing) && !(mic && loudness(mic.meter) > 0.35)) return "thinking";
   return mic ? "listening" : "idle";
 }
-const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0));
+const darkMode = matchMedia("(prefers-color-scheme: dark)");
+const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0),
+  () => darkMode.matches);
 $("mic").classList.toggle("flat", !drawn);
 
 // ---------- language selection ----------

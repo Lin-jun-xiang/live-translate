@@ -18,28 +18,40 @@ if (!crossOriginIsolated && navigator.serviceWorker && !sessionStorage.coi) {
 </head>
 <body>
 <header>
-  <div class="modes" role="radiogroup" aria-label="模式">
-    <label><input type="radio" name="mode" value="live" checked><span>即時翻譯</span></label>
-    <label><input type="radio" name="mode" value="record"><span>錄音翻譯</span></label>
-  </div>
-  <div class="langs">
-    <select id="a" aria-label="第一種語言"></select>
-    <span aria-hidden="true">⇄</span>
-    <select id="b" aria-label="第二種語言"></select>
-  </div>
-  <details>
-    <summary>設定</summary>
-    <label>翻譯引擎<select id="engine"></select></label>
-    <label>聲音<select id="voice"><option value="0">女聲</option><option value="1">男聲</option></select></label>
-    <label class="check"><input type="checkbox" id="half"> 播放時暫停收音（環境回音嚴重時開啟）</label>
-  </details>
+  <h1>面對面翻譯</h1>
+  <button id="clear" class="icon" aria-label="清除對話" title="清除對話"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/><path d="M18.4 3.6a1.8 1.8 0 0 1 2.5 2.5L13 14l-3.4.9.9-3.4z"/></svg></button>
+  <button id="settings" class="icon" aria-label="設定" title="設定" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg></button>
 </header>
-<main id="log" aria-live="polite"><p class="hint"><b>即時翻譯</b>：按一次開始，雙方直接說話，邊聽邊唸出翻譯。<br><b>錄音翻譯</b>：按一次開始錄音，再按一次結束，才唸出翻譯。<br>兩種模式都會自動判斷是哪一種語言。<br>第一次使用需下載約 300 MB 模型，建議出門前先用 Wi-Fi 開啟一次。語音不會離開你的裝置。</p></main>
-<footer>
+<main>
+  <div id="hero"><h2>說吧，我來翻譯</h2><p id="hint"></p><p id="first">第一次使用需下載約 200–300 MB 模型，請先連上 Wi-Fi。</p></div>
+  <div id="log" aria-live="polite"></div>
+</main>
+<section id="stage">
+  <button id="mic" aria-pressed="false"><canvas id="orb" aria-hidden="true"></canvas></button>
   <div id="status" role="status"></div>
-  <progress id="bar" max="1" value="0" hidden></progress>
-  <button id="mic" aria-pressed="false"><canvas id="orb" aria-hidden="true"></canvas><span id="micLabel">開始翻譯</span></button>
-  <small>Built with Furedo-TTS · SenseVoiceSmall (FunASR) · Mozilla Translations · <a href="./furedo/LICENSE">授權</a></small>
+  <progress id="bar" max="1" value="0" aria-label="下載進度" hidden></progress>
+</section>
+<footer>
+  <div id="composer">
+    <div id="panel" hidden>
+      <label>翻譯引擎<select id="engine"></select></label>
+      <label>聲音<select id="voice"><option value="0">女聲</option><option value="1">男聲</option></select></label>
+      <label>播放時暫停收音（回音嚴重時開啟）<input type="checkbox" id="half" role="switch"></label>
+    </div>
+    <div class="langs">
+      <select id="a" aria-label="第一種語言"></select>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h12l-3-3M17 16H5l3 3"/></svg>
+      <select id="b" aria-label="第二種語言"></select>
+    </div>
+    <div class="run">
+      <div class="modes" role="radiogroup" aria-label="模式">
+        <label><input type="radio" name="mode" value="live" checked><span>即時</span></label>
+        <label><input type="radio" name="mode" value="record"><span>錄音</span></label>
+      </div>
+      <button id="action" aria-pressed="false"><i aria-hidden="true"></i><span id="micLabel">開始翻譯</span></button>
+    </div>
+  </div>
+  <small>語音不會離開你的裝置<br>Built with Furedo-TTS · SenseVoiceSmall (FunASR) · Mozilla Translations · <a href="./furedo/LICENSE">授權</a></small>
 </footer>
 <script type="module" src="/src/main.js"></script>
 </body>

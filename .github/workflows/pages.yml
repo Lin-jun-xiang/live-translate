@@ -22,7 +22,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # onnxruntime-node (pulled in by transformers.js, unused here) downloads GPU binaries in its install script.
+      - run: npm ci --ignore-scripts
       - run: npm run models
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
