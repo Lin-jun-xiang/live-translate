@@ -134,6 +134,7 @@ const onAsr = ({ data }) => {
     }
     scroll();
   }
+  else if (data.type === "speech") onSpeech(data.on);
   else if (data.type === "final") onFinal(data);
   else if (data.type === "flushed") { partial.textContent = ""; finishing = false; if (!cfg.live) status(data.empty ? "沒有聽到說話，請再試一次" : ""); }
   else if (data.type === "error") onError(data);
@@ -147,9 +148,25 @@ tts.onmessage = onTts;
 let outCtx = null, speaker = null, playHead = 0, stoppedAt = 0;
 const sounding = new Set();
 /** A new recording interrupts whatever is still being read out. */
-function stopPlayback() { for (const n of sounding) n.stop(); playHead = 0; played.length = 0; }
+function stopPlayback() { waiting.length = 0; for (const n of sounding) n.stop(); playHead = 0; played.length = 0; }
 const isPlaying = (tailMs) => outCtx && playHead + tailMs / 1000 > outCtx.currentTime;
-function play({ id, pcm, ms }) {
+// Taking turns (default on phones, whose browsers barely cancel their own loudspeaker): the microphone is off while
+// a translation is read out, so reading waits until the speaker has really finished.
+const PAUSE = 600; // ms after the end of a segment (which itself needs 0.35 s of silence)
+const waiting = [];
+let talking = false, quietAt = 0, timer = 0;
+const takingTurns = () => $("half").checked && cfg.live && mic;
+/** True while the loudspeaker, or its echo in the room, can still be heard. */
+const micOff = () => takingTurns() && isPlaying(450 + 1000 * (outCtx.outputLatency || outCtx.baseLatency || 0));
+function onSpeech(on) { talking = on; if (!on) { quietAt = performance.now(); release(); } }
+function release() {
+  clearTimeout(timer);
+  if (!waiting.length || (takingTurns() && talking)) return;
+  const wait = takingTurns() ? quietAt + PAUSE - performance.now() : 0;
+  if (wait > 0) timer = setTimeout(release, wait); else for (const x of waiting.splice(0)) playNow(x);
+}
+function play(x) { waiting.push(x); release(); }
+function playNow({ id, pcm, ms }) {
   if (!pcm.length) { turns.delete(id); return; } // nothing pronounceable: the text is still on screen
   const turn = turns.get(id), buffer = outCtx.createBuffer(1, pcm.length, 24000), node = outCtx.createBufferSource();
   buffer.copyToChannel(pcm, 0);
@@ -238,7 +255,7 @@ async function start() {
     let first = true;
     node.port.onmessage = ({ data }) => {
       if (first) { micStart = performance.now() - data.length / 16; first = false; }
-      if ($("half").checked && isPlaying(200)) data = new Float32Array(data.length);
+      if (micOff()) data = new Float32Array(data.length);
       asr.postMessage({ type: "audio", pcm: data }, [data.buffer]);
     };
     const input = ctx.createMediaStreamSource(stream), meter = ctx.createAnalyser();
@@ -247,7 +264,8 @@ async function start() {
     mic = { ctx, stream, meter, lock: await navigator.wakeLock?.request("screen").catch(() => null) };
     document.body.classList.add("talk");
     $("log").append(partial);
-    status(cfg.live ? `聆聽中，${LANGS[a]}、${LANGS[b]} 都可以說` : "錄音中，說完再按一次");
+    listeningText = cfg.live ? `聆聽中，${LANGS[a]}、${LANGS[b]} 都可以說` : "錄音中，說完再按一次";
+    status(listeningText);
     $("status").title = `辨識：${info.device}，翻譯：${engine}`;
     pressed(true); label(cfg.live ? "停止" : "結束並翻譯");
     lock(true);
@@ -265,6 +283,7 @@ function stop() {
   stoppedAt = performance.now();
   mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic.lock?.release(); mic = null;
   asr.postMessage({ type: "stop" });
+  talking = false; release();
   finishing = true;
   status(cfg.live ? "已停止" : "翻譯中…");
   pressed(false); idleLabel();
@@ -289,6 +308,15 @@ if (sessionStorage.busy) {
 addEventListener("pagehide", () => { delete sessionStorage.busy; });
 
 // ---------- orb ----------
+let listeningText = "", wasOff = false;
+if (localStorage.half ?? (phone ? "1" : "")) $("half").checked = true;
+$("half").onchange = () => { localStorage.half = $("half").checked ? "1" : ""; release(); };
+setInterval(() => { // tell people when it is their turn
+  if (!mic) { wasOff = false; return; }
+  const off = micOff();
+  if (off !== wasOff) status(off ? "播放翻譯中，請稍候再說" : listeningText);
+  wasOff = off;
+}, 100);
 let finishing = false; // stopped, but the last words are still being recognised
 const samples = new Float32Array(1024);
 function loudness(analyser) {

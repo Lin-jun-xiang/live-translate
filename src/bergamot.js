@@ -17,19 +17,32 @@ max-length-factor: 2.0
 `;
 
 export class Bergamot {
-  static create(wasmBinary) {
+  /**
+   * code: a compiled WebAssembly.Module. memory: pass a previous engine's `memory` to take it over, once that engine
+   * is no longer used. The engine misbehaves after its model is replaced (state is left behind), so changing models
+   * means a new engine, but iOS is slow to free old memory, so it has to live in the same place: wiped, then reused.
+   */
+  static create(code, memory) {
+    // Without this, garbage collection would later run destructors of the previous engine on memory it no longer owns.
+    // Nothing leaks: what matters is deleted explicitly, and the whole memory is wiped here.
+    globalThis.FinalizationRegistry = undefined;
+    if (memory) new Uint8Array(memory.buffer).fill(0);
+    memory ??= new WebAssembly.Memory({ initial: 640, maximum: 32768 }); // 40 MB, grows to what the model needs
     return new Promise((resolve, reject) => {
-      const module = loadBergamot({ wasmBinary, print() {}, printErr: console.warn, onAbort: reject, onRuntimeInitialized: () => resolve(new Bergamot(module)) });
+      const module = loadBergamot({
+        wasmMemory: memory,
+        instantiateWasm(imports, done) { WebAssembly.instantiate(code, imports).then(done, reject); return {}; },
+        print() {}, printErr: console.warn, onAbort: reject,
+        onRuntimeInitialized: () => resolve(Object.assign(new Bergamot(module), { memory })),
+      });
     });
   }
   constructor(module) {
     this.m = module;
     this.service = new module.BlockingService({ cacheSize: 0 });
   }
-  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }. One model at a time: a second one replaces the first. */
+  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }. Once per engine. */
   load(key, { model, lex, vocabs }) {
-    this.model?.delete();
-    this.model = null;
     const mem = (bytes, align) => { const a = new this.m.AlignedMemory(bytes.length, align); a.getByteArrayView().set(bytes); return a; };
     const list = new this.m.AlignedMemoryList();
     for (const v of vocabs) list.push_back(mem(v, 64));

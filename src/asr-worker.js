@@ -14,13 +14,16 @@ ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env
 let phone = false; // longer audio means more GPU memory (12 s: 320 MB, 8 s: 265 MB), so phones cut earlier
 let live = true, held = []; // recording mode holds segments until stop
 let model, vad, vadState, vadCtx, langs = ["zh", "en"], queue = [], pumping = false, flush = false;
+let voiced = 0; // frames with speech in `buf`: breaths, clicks and leftovers of a finished clause have few
+const MIN_VOICED = 6; // 0.2 s
+const setSpeaking = (on) => { if (speaking !== on) postMessage({ type: "speech", on }); speaking = on; };
 let rest, buf, speaking, hot, silence, decodedAt, previous, clock; // clock = samples consumed so far
 
 function reset() {
   vadState = new ort.Tensor("float32", new Float32Array(256), [2, 1, 128]);
   vadCtx = new Float32Array(CTX);
   rest = new Float32Array(0); buf = new Float32Array(0);
-  speaking = false; hot = silence = decodedAt = clock = 0; previous = ""; queue = []; flush = false;
+  setSpeaking(false); voiced = 0; hot = silence = decodedAt = clock = 0; previous = ""; queue = []; flush = false;
 }
 const concat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
@@ -76,12 +79,14 @@ const partial = (text, lang, start, ms) =>
 
 async function decode(final) {
   const start = clock - buf.length, t = performance.now();
+  if (final && voiced < MIN_VOICED) { buf = new Float32Array(0); decodedAt = voiced = 0; previous = ""; partial("", langs[0], start, 0); return; }
   const r = await model.transcribe(buf, langs);
   const ms = performance.now() - t;
-  if (final) { commit(r.text, r.lang, start, clock - silence); buf = new Float32Array(0); decodedAt = 0; partial("", r.lang, start, ms); return; }
+  if (final) { commit(r.text, r.lang, start, clock - silence); buf = new Float32Array(0); decodedAt = voiced = 0; partial("", r.lang, start, ms); return; }
   const c = (live || (phone && buf.length > 5 * SR)) && stableClause(r.tokens, previous);
   if (c) {
     commit(c.text, r.lang, start, start + c.cut);
+    voiced = Math.max(0, Math.round(voiced * (1 - c.cut / buf.length)) - 2); // roughly what is left after the cut
     buf = buf.slice(c.cut);
     r.text = r.text.slice(c.text.length).trim();
   }
@@ -105,11 +110,12 @@ async function pump() {
           buf = concat(buf, frame);
           if (!speaking) {
             hot = p > 0.5 ? hot + 1 : 0;
-            if (hot >= 3) { speaking = true; silence = 0; decodedAt = 0; previous = ""; }
+            if (hot >= 3) { setSpeaking(true); voiced = hot; silence = 0; decodedAt = 0; previous = ""; }
             else if (buf.length > PREROLL) buf = buf.slice(-PREROLL);
           } else {
             silence = p < 0.35 ? silence + HOP : 0;
-            if (silence >= (live ? END_SILENCE : 0.8 * SR)) { await decode(true); speaking = false; hot = 0; }
+            if (p > 0.5) voiced++;
+            if (silence >= (live ? END_SILENCE : 0.8 * SR)) { await decode(true); setSpeaking(false); hot = 0; }
             else if (buf.length >= (phone ? 8 * SR : live ? MAX_SEGMENT : 25 * SR)) { await decode(true); }
           }
         }
