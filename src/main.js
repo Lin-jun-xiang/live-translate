@@ -265,9 +265,7 @@ function orbState() {
   if ((turns.size || finishing) && !(mic && loudness(mic.meter) > 0.35)) return "thinking";
   return mic ? "listening" : "idle";
 }
-const darkMode = matchMedia("(prefers-color-scheme: dark)");
-const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0),
-  () => darkMode.matches);
+const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0));
 $("mic").classList.toggle("flat", !drawn);
 
 // ---------- language selection ----------
