@@ -1,10 +1,17 @@
 // Download once and keep in CacheStorage in 8 MB parts, so an interrupted download (or a phone that
 // kills the page) resumes where it stopped, and no more than one extra part is ever held in memory.
-const NAME = "live-translate-v3", PART = 8 << 20;
+export const NAME = "live-translate-v3", PART = 8 << 20;
+// (The speech model normally goes through file-store.js; this is its fallback.)
 // Only the big model file from Hugging Face is resumable. GitHub Pages compresses its files (all below this size),
 // so there content-length is not the real length and byte offsets would not line up.
 const RESUMABLE = 3 * PART;
-const cleaned = globalThis.caches?.keys().then((all) => Promise.all(all.filter((k) => /^live-translate-/.test(k) && k !== NAME).map((k) => caches.delete(k)))).catch(() => {});
+const cleaned = globalThis.caches?.keys().then((all) => Promise.all(all.filter((k) => /^live-translate-v\d+$/.test(k) && k !== NAME).map((k) => caches.delete(k)))).catch(() => {});
+
+/** Make sure a small file is stored, without reading it back. (Its `meta` entry is written last, once it is complete.) */
+export async function prefetch(url, onProgress) {
+  const cache = await globalThis.caches?.open(NAME).catch(() => null);
+  if (!(await cache?.match(`${url}?meta`))) await fetchCached(url, onProgress);
+}
 
 export async function fetchCached(url, onProgress) {
   await cleaned;

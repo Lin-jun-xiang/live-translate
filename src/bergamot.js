@@ -16,6 +16,13 @@ workspace: 128
 max-length-factor: 2.0
 `;
 
+/** Every model needs 300-350 MB. Taking it at once avoids growing, which in some browsers copies everything each time. */
+function reserve() {
+  for (const initial of [5600, 640]) { // pages of 64 KiB
+    try { return new WebAssembly.Memory({ initial, maximum: 32768 }); } catch (e) { if (initial === 640) throw e; }
+  }
+}
+
 export class Bergamot {
   /**
    * code: a compiled WebAssembly.Module. memory: pass a previous engine's `memory` to take it over, once that engine
@@ -27,7 +34,7 @@ export class Bergamot {
     // Nothing leaks: what matters is deleted explicitly, and the whole memory is wiped here.
     globalThis.FinalizationRegistry = undefined;
     if (memory) new Uint8Array(memory.buffer).fill(0);
-    memory ??= new WebAssembly.Memory({ initial: 640, maximum: 32768 }); // 40 MB, grows to what the model needs
+    memory ??= reserve();
     return new Promise((resolve, reject) => {
       const module = loadBergamot({
         wasmMemory: memory,
@@ -41,12 +48,22 @@ export class Bergamot {
     this.m = module;
     this.service = new module.BlockingService({ cacheSize: 0 });
   }
-  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }. Once per engine. */
-  load(key, { model, lex, vocabs }) {
-    const mem = (bytes, align) => { const a = new this.m.AlignedMemory(bytes.length, align); a.getByteArrayView().set(bytes); return a; };
+  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }, each { size, stream }. Once per engine. */
+  async load(key, { model, lex, vocabs }) {
+    const mem = async ({ size, stream }, align) => { // unpacked straight into the engine's memory
+      const a = new this.m.AlignedMemory(size, align);
+      let at = 0;
+      for (const reader = stream.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        a.getByteArrayView().set(value, at); at += value.length;
+      }
+      if (at !== size) throw new Error("翻譯模型不完整");
+      return a;
+    };
     const list = new this.m.AlignedMemoryList();
-    for (const v of vocabs) list.push_back(mem(v, 64));
-    this.model = new this.m.TranslationModel(...key.split("-"), CONFIG, mem(model, 256), mem(lex, 64), list, null);
+    for (const v of vocabs) list.push_back(await mem(v, 64));
+    this.model = new this.m.TranslationModel(...key.split("-"), CONFIG, await mem(model, 256), await mem(lex, 64), list, null);
   }
   translate(text) {
     const input = new this.m.VectorString(), options = new this.m.VectorResponseOptions();

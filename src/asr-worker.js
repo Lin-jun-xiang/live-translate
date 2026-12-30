@@ -3,9 +3,11 @@ import * as ort from "onnxruntime-web/webgpu";
 import { SenseVoice } from "./sensevoice.js";
 import { stableClause } from "./segmenter.js";
 import { fetchCached } from "./fetch-cached.js";
+import { openStored } from "./file-store.js";
 
 const HF = "https://huggingface.co/onnx-community/";
 const SV = HF + "SenseVoiceSmall-ONNX/resolve/4467dde565bc7156c181252ad1d22e09a2b9991a/", VAD = HF + "silero-vad/resolve/main/onnx/model.onnx";
+const WEIGHTS = SV + "onnx/model_q4.onnx", WEIGHTS_SIZE = 150763429;
 const SR = 16000, HOP = 512, CTX = 64;
 const PREROLL = 10 * HOP, END_SILENCE = 0.35 * SR, DECODE_EVERY = 0.3 * SR, MAX_SEGMENT = 12 * SR;
 
@@ -34,12 +36,17 @@ async function init({ threads, base, phone: small }) {
   const json = async (f) => JSON.parse(new TextDecoder().decode(await fetchCached(SV + f)));
   // The graph is ours (scripts/split-asr-graph.mjs) and points into the original file, pinned above, for its weights.
   // That lets WebGPU take them directly: 50 MB of WASM memory instead of 400.
+  const openWeights = () => openStored(WEIGHTS, "sensevoice-4467dde-q4.onnx", WEIGHTS_SIZE, progress).catch(async (e) => {
+    if (!e.unsupported) throw e; // private mode, a second tab or an old browser: keep it in memory instead
+    console.warn("No private file system, loading the speech model into memory", e);
+    return { data: await fetchCached(WEIGHTS, progress), close() {} };
+  });
   let [prep, config, tok, weights, vadBytes, graph] = await Promise.all([
     json("preprocessor_config.json"), json("config.json"), json("tokenizer.json"),
-    fetchCached(SV + "onnx/model_q4.onnx", progress), fetchCached(VAD, progress), fetchCached(base + "asr/sensevoice-q4.graph.onnx"),
+    openWeights(), fetchCached(VAD, progress), fetchCached(base + "asr/sensevoice-q4.graph.onnx"),
   ]);
   vad = await ort.InferenceSession.create(vadBytes, { executionProviders: ["wasm"] });
-  const create = (ep) => ort.InferenceSession.create(graph, { executionProviders: [ep], externalData: [{ path: "weights", data: weights }] });
+  const create = (ep) => ort.InferenceSession.create(graph, { executionProviders: [ep], externalData: [{ path: "weights", data: weights.data }] });
   postMessage({ type: "stage", text: "正在啟動語音辨識…" });
   let session, device = "wasm";
   if (await navigator.gpu?.requestAdapter().catch(() => null)) {
@@ -50,6 +57,7 @@ async function init({ threads, base, phone: small }) {
     } catch (e) { console.warn("SenseVoice WebGPU failed, using WASM", e); session = null; }
   }
   session ??= await create("wasm");
+  weights.close();
   weights = graph = null;
   model = new SenseVoice(ort, session, prep, config, tok);
   reset();

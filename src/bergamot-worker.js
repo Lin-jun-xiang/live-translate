@@ -8,15 +8,16 @@ import { fetchCached } from "./fetch-cached.js";
 let engine, code, memory;
 async function load({ key, files, base }) {
   const get = async (parts) => {
-    const gz = await Promise.all(parts.map((f) => fetchCached(base + f, (url, loaded, total) => postMessage({ type: "progress", url, loaded, total }))));
-    return new Uint8Array(await new Response(new Blob(gz).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const gz = new Blob(await Promise.all(parts.map((f) => fetchCached(base + f, (url, loaded, total) => postMessage({ type: "progress", url, loaded, total })))));
+    const size = new DataView(await gz.slice(-4).arrayBuffer()).getUint32(0, true); // gzip ends with the original size
+    return { size, stream: gz.stream().pipeThrough(new DecompressionStream("gzip")) };
   };
   code ??= fetch(wasmUrl).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
   const [wasm, model, lex, ...vocabs] = await Promise.all([code, get(files.model), get(files.lex), ...files.vocabs.map(get)]);
   engine = null;
   const e = await Bergamot.create(wasm, memory);
   memory = e.memory;
-  e.load(key, { model, lex, vocabs });
+  await e.load(key, { model, lex, vocabs });
   e.translate("OK"); // warm-up
   engine = e;
 }

@@ -233,7 +233,8 @@ async function start() {
   const a = $("a").value, b = $("b").value, want = $("engine").value;
   const opening = want === "chrome" ? openChromeTranslators(a, b) : null;
   opening?.catch(() => {}); // handled in loadEngine
-  enable(false); $("bar").hidden = false; status("準備模型中…");
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the models
+  enable(false); $("bar").hidden = false; status(localStorage.loaded ? "載入模型中（已下載過）…" : "準備模型中…");
   loading = true;
   sessionStorage.busy = 1;
   stopPlayback();

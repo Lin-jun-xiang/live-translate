@@ -1,4 +1,4 @@
-import { fetchCached } from "./fetch-cached.js";
+import { prefetch } from "./fetch-cached.js";
 import registry from "./bergamot-models.json";
 
 const NAMES = { zh: "Traditional Chinese", en: "English", ja: "Japanese", ko: "Korean" };
@@ -57,7 +57,7 @@ async function load({ engine, a, b, base: from, single: one }) {
   } else {
     const keys = [...new Set([...path(a, b), ...path(b, a)])];
     if (single) { // store the files of every direction now, start with one
-      for (const { model, lex, vocabs } of keys.map((k) => registry[k])) for (const f of [...model, ...lex, ...vocabs.flat()]) await fetchCached(base + f, progress);
+      for (const { model, lex, vocabs } of keys.map((k) => registry[k])) for (const f of [...model, ...lex, ...vocabs.flat()]) await prefetch(base + f, progress);
       postMessage({ type: "stage", text: "正在啟動翻譯…" });
       await direction(keys[0]);
       return;
