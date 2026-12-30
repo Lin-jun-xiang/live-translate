@@ -1,0 +1,121 @@
+import * as ort from "onnxruntime-web/webgpu";
+import { SenseVoice } from "./sensevoice.js";
+import { stableClause } from "./segmenter.js";
+import { fetchCached } from "./fetch-cached.js";
+
+const HF = "https://huggingface.co/onnx-community/";
+const SV = HF + "SenseVoiceSmall-ONNX/resolve/main/", VAD = HF + "silero-vad/resolve/main/onnx/model.onnx";
+const SR = 16000, HOP = 512, CTX = 64;
+const PREROLL = 10 * HOP, END_SILENCE = 0.35 * SR, DECODE_EVERY = 0.3 * SR, MAX_SEGMENT = 12 * SR;
+
+ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+
+let live = true, held = []; // recording mode holds segments until stop
+let model, vad, vadState, vadCtx, langs = ["zh", "en"], queue = [], pumping = false, flush = false;
+let rest, buf, speaking, hot, silence, decodedAt, previous, clock; // clock = samples consumed so far
+
+function reset() {
+  vadState = new ort.Tensor("float32", new Float32Array(256), [2, 1, 128]);
+  vadCtx = new Float32Array(CTX);
+  rest = new Float32Array(0); buf = new Float32Array(0);
+  speaking = false; hot = silence = decodedAt = clock = 0; previous = ""; queue = []; flush = false;
+}
+const concat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+
+async function init() {
+  const progress = (url, loaded, total) => postMessage({ type: "progress", url, loaded, total });
+  const json = async (f) => JSON.parse(new TextDecoder().decode(await fetchCached(SV + f)));
+  const [prep, config, tok, weights, vadBytes] = await Promise.all([
+    json("preprocessor_config.json"), json("config.json"), json("tokenizer.json"),
+    fetchCached(SV + "onnx/model_q4.onnx", progress), fetchCached(VAD, progress),
+  ]);
+  vad = await ort.InferenceSession.create(vadBytes, { executionProviders: ["wasm"] });
+  let session, device = "wasm";
+  if (await navigator.gpu?.requestAdapter().catch(() => null)) {
+    try {
+      session = await ort.InferenceSession.create(weights, { executionProviders: ["webgpu"] });
+      await new SenseVoice(ort, session, prep, config, tok).transcribe(new Float32Array(SR), langs); // compile shaders
+      device = "webgpu";
+    } catch (e) { console.warn("SenseVoice WebGPU failed, using WASM", e); session = null; }
+  }
+  session ??= await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+  model = new SenseVoice(ort, session, prep, config, tok);
+  reset();
+  postMessage({ type: "ready", device });
+}
+
+async function speechProb(frame) {
+  const x = concat(vadCtx, frame);
+  vadCtx = frame.slice(-CTX);
+  const r = await vad.run({ input: new ort.Tensor("float32", x, [1, x.length]), state: vadState, sr: new ort.Tensor("int64", [BigInt(SR)], []) });
+  vadState = r.stateN;
+  return r.output.data[0];
+}
+
+function commit(text, lang, start, end) {
+  if (/[\p{L}\p{N}]/u.test(text)) {
+    const last = held.at(-1);
+    if (live) postMessage({ type: "final", text, lang, start, end });
+    else if (last?.lang === lang) { last.text += (lang === "zh" || lang === "ja" ? "" : " ") + text; last.end = end; }
+    else held.push({ text, lang, start, end });
+  }
+  previous = "";
+}
+
+const partial = (text, lang, start, ms) =>
+  postMessage({ type: "partial", text: held.map((h) => h.text).join(" ") + text, lang: held.at(-1)?.lang ?? lang, start, end: clock, ms });
+
+async function decode(final) {
+  const start = clock - buf.length, t = performance.now();
+  const r = await model.transcribe(buf, langs);
+  const ms = performance.now() - t;
+  if (final) { commit(r.text, r.lang, start, clock - silence); buf = new Float32Array(0); decodedAt = 0; partial("", r.lang, start, ms); return; }
+  const c = live && stableClause(r.tokens, previous);
+  if (c) {
+    commit(c.text, r.lang, start, start + c.cut);
+    buf = buf.slice(c.cut);
+    r.text = r.text.slice(c.text.length).trim();
+  }
+  previous = r.text;
+  decodedAt = buf.length;
+  partial(r.text, r.lang, clock - buf.length, ms);
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    while (queue.length || flush) {
+      while (queue.length) {
+        rest = concat(rest, queue.shift());
+        while (rest.length >= HOP) {
+          const frame = rest.slice(0, HOP);
+          rest = rest.slice(HOP);
+          const p = await speechProb(frame);
+          clock += HOP;
+          buf = concat(buf, frame);
+          if (!speaking) {
+            hot = p > 0.5 ? hot + 1 : 0;
+            if (hot >= 3) { speaking = true; silence = 0; decodedAt = 0; previous = ""; }
+            else if (buf.length > PREROLL) buf = buf.slice(-PREROLL);
+          } else {
+            silence = p < 0.35 ? silence + HOP : 0;
+            if (silence >= (live ? END_SILENCE : 0.8 * SR)) { await decode(true); speaking = false; hot = 0; }
+            else if (buf.length >= (live ? MAX_SEGMENT : 25 * SR)) { await decode(true); }
+          }
+        }
+      }
+      if (flush) { flush = false; if (speaking) await decode(true); for (const h of held) postMessage({ type: "final", ...h }); postMessage({ type: "flushed", empty: !held.length }); held = []; reset(); }
+      else if (speaking && buf.length - decodedAt >= (live ? DECODE_EVERY : SR)) await decode(false);
+    }
+  } finally { pumping = false; }
+}
+
+const fail = (e) => postMessage({ type: "error", message: String(e?.message ?? e) });
+onmessage = ({ data: m }) => {
+  if (m.type === "init") init().catch(fail);
+  else if (m.type === "config") ({ langs, live } = m);
+  else if (m.type === "audio") { queue.push(m.pcm); pump().catch(fail); }
+  else if (m.type === "stop") { flush = true; pump().catch(fail); }
+};

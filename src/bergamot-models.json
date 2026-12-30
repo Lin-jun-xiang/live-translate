@@ -1,0 +1,98 @@
+{
+ "zh-en": {
+  "vocabs": [
+   [
+    "zh-en.srcvocab.1.0.part"
+   ],
+   [
+    "zh-en.trgvocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "zh-en.lex.1.0.part"
+  ],
+  "model": [
+   "zh-en.model.1.0.part",
+   "zh-en.model.1.1.part"
+  ]
+ },
+ "en-zh": {
+  "vocabs": [
+   [
+    "en-zh.srcvocab.1.0.part"
+   ],
+   [
+    "en-zh.trgvocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "en-zh.lex.1.0.part"
+  ],
+  "model": [
+   "en-zh.model.1.0.part",
+   "en-zh.model.1.1.part"
+  ]
+ },
+ "ja-en": {
+  "vocabs": [
+   [
+    "ja-en.vocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "ja-en.lex.1.0.part"
+  ],
+  "model": [
+   "ja-en.model.1.0.part",
+   "ja-en.model.1.1.part"
+  ]
+ },
+ "en-ja": {
+  "vocabs": [
+   [
+    "en-ja.srcvocab.1.0.part"
+   ],
+   [
+    "en-ja.trgvocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "en-ja.lex.1.0.part"
+  ],
+  "model": [
+   "en-ja.model.1.0.part",
+   "en-ja.model.1.1.part"
+  ]
+ },
+ "ko-en": {
+  "vocabs": [
+   [
+    "ko-en.vocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "ko-en.lex.1.0.part"
+  ],
+  "model": [
+   "ko-en.model.1.0.part",
+   "ko-en.model.1.1.part"
+  ]
+ },
+ "en-ko": {
+  "vocabs": [
+   [
+    "en-ko.srcvocab.1.0.part"
+   ],
+   [
+    "en-ko.trgvocab.1.0.part"
+   ]
+  ],
+  "lex": [
+   "en-ko.lex.1.0.part"
+  ],
+  "model": [
+   "en-ko.model.1.0.part",
+   "en-ko.model.1.1.part"
+  ]
+ }
+}

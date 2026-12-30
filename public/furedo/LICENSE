@@ -1,0 +1,241 @@
+FUREDO COMMUNITY LICENSE AGREEMENT
+Version 1.0 (December 2026)
+
+Copyright (c) 2026 Fenrir Data Analytics Co., Ltd. (芬里爾資料分析股份有限公司). All rights reserved.
+
+By downloading, copying, installing, embedding, executing, modifying, or
+otherwise using the Furedo-TTS Materials (as defined below), You agree to be
+bound by the terms and conditions of this Furedo Community License Agreement
+("Agreement"). If You are entering into this Agreement on behalf of a company,
+organization, or other legal entity, You represent and warrant that You have
+authority to bind such entity and its Affiliates to this Agreement.
+
+1. DEFINITIONS
+  1.1 "Affiliate" means any entity that directly or indirectly controls, is
+      controlled by, or is under common control with a party, where "control"
+      means ownership of fifty percent (50%) or more of the voting interests
+      or equity, or the power, by contract or otherwise, to direct management
+      or policies of such entity.
+  1.2 "Furedo-TTS Materials" means the Furedo-TTS neural network model weights,
+      parameters, configuration files, linguistic and lexicon assets, compiled
+      runtime binaries, JavaScript / TypeScript SDK, scripts, and accompanying
+      documentation made available by Fenrir Data Analytics Co., Ltd. ("FenrirData") under this
+      Agreement, excluding Third-Party Components identified in NOTICE.
+  1.3 "Outputs" means any audio waveforms, speech recordings, spectrograms,
+      acoustic/codec tokens, durations, alignments, timestamps, visemes, or
+      other data generated directly or indirectly by executing the Furedo-TTS
+      Materials or any Derivative Model.
+  1.4 "Derivative Model" means:
+      (a) any modification, fine-tune, LoRA/adapter, checkpoint, pruned,
+          quantized, merged, distilled, converted, or re-exported version of
+          the Furedo-TTS Materials; OR
+      (b) any artificial intelligence or machine learning model (including speech
+          synthesis, text-to-speech, automatic speech recognition, voice
+          conversion, speech-to-speech, neural audio codec, or multimodal
+          models) that is trained, fine-tuned, distilled, aligned, reinforced,
+          or improved in whole or in part using the Furedo-TTS Materials or
+          Outputs generated directly or indirectly by the Furedo-TTS Materials.
+  1.5 "Standalone TTS Service" means any hosted, cloud, remote, on-device, or
+      third-party accessible Text-to-Speech API, HTTP/WebSocket/gRPC/MCP
+      speech-synthesis endpoint, hosted or packaged voice-generation or dubbing
+      SaaS/application, pay-per-character/credit/subscription audio-synthesis
+      platform, batch speech-rendering service, or white-label TTS service/SDK
+      offered, hosted, operated, proxied, or resold to third-party developers
+      or end-users (whether paid, freemium, ad-supported, or free of charge).
+  1.6 "Commercial" means any use by or for a for-profit entity, including
+      internal business operations, or any use intended for direct or indirect
+      commercial advantage or monetary compensation. "Non-Commercial" means
+      any other use (such as personal study, non-profit academic research, or
+      unmonetized personal projects).
+
+2. GRANT OF LICENSE
+Subject to strict compliance with all terms and conditions of this Agreement
+(including Sections 3, 4, 5, 6, 7, and 8), FenrirData hereby grants You a
+worldwide, non-exclusive, non-transferable, non-sublicensable (except to the
+extent necessary to distribute unmodified copies or Derivative Models strictly
+under this Agreement pursuant to Section 5), royalty-free limited copyright and
+patent license to use, reproduce, distribute, modify, and create Derivative
+Models from the Furedo-TTS Materials for Non-Commercial and qualifying
+Commercial purposes. All rights not expressly granted herein are reserved by
+FenrirData.
+
+3. COMMERCIAL ANNUAL REVENUE THRESHOLD (TWD 100,000,000)
+  3.1 Threshold: If You, together with all of Your Affiliates (and, if You
+      deploy, integrate, or operate the Furedo-TTS Materials, or generate
+      Outputs, on behalf of a third-party client or customer, that client
+      together with its Affiliates), had consolidated annual gross revenue
+      exceeding TWD 100,000,000 (One Hundred Million New Taiwan Dollars, or
+      the equivalent in any other currency) in EITHER the preceding fiscal year
+      OR the trailing twelve (12) months, You are NOT granted any Commercial
+      rights under Section 2 and MUST obtain a separate written Enterprise
+      Commercial License from FenrirData prior to any Commercial use. This
+      threshold applies continuously; if exceeded during use, Commercial rights
+      under Section 2 terminate ninety (90) days thereafter unless an
+      Enterprise Commercial License is obtained.
+  3.2 Anti-Circumvention: You may NOT evade or circumvent Section 3.1 by
+      splitting revenues, deployments, or operations across shell companies,
+      subsidiaries, contractors, agencies, or intermediaries.
+
+4. PROHIBITION ON STANDALONE TTS API / TTS-AS-A-SERVICE
+  4.1 Restriction: You may NOT use the Furedo-TTS Materials, any Derivative
+      Model, or any portion thereof to offer, host, operate, proxy, wrap, or
+      resell a Standalone TTS Service for third parties WITHOUT first obtaining
+      a separate written Commercial API License from FenrirData.
+  4.2 Permitted Embedded & Creator Uses (Clarification): Subject to Section 3,
+      You ARE expressly permitted to:
+      (a) embed the Furedo-TTS Materials inside Your own end-user desktop,
+          mobile, or web software, video game, hardware device, educational
+          tool, or internal enterprise workflow where TTS is a supporting
+          feature rather than a Standalone TTS Service. For clarity, TTS is a
+          "feature" only if the product provides substantial independent
+          functionality and does not primarily let users convert arbitrary
+          text into speech or export audio, whether processing is remote or
+          on-device; and
+      (b) use Outputs in videos, YouTube/social media channels, podcasts,
+          livestreams, audiobooks, courses, games, or monetized creative
+          content created by You or, subject to Section 3.1, for Your clients.
+
+5. MANDATORY SHARE-ALIKE, DERIVATIVE NAMING & ATTRIBUTION
+If You distribute, deploy, publish, or make available the Furedo-TTS Materials,
+any Derivative Model, or any product or service incorporating the Furedo-TTS
+Materials:
+  5.1 Share-Alike Propagation (Including Output-Trained Models): Every
+      Derivative Model — expressly including any model trained, fine-tuned, or
+      distilled using Outputs generated by Furedo-TTS — MUST, if distributed or
+      made available to third parties, be licensed exclusively under this same
+      Furedo Community License 1.0, preserving without modification Sections 3,
+      4, 5, 6, 7, 8, 9, 10, and 11. You may NOT use the Furedo-TTS Materials or
+      their Outputs to train, fine-tune, or distill any proprietary,
+      closed-license, or non-Share-Alike artificial intelligence or machine
+      learning model (whether distributed or deployed privately for commercial
+      use) without first obtaining a separate written Commercial
+      Data/Distillation License from FenrirData.
+  5.2 Mandatory Derivative Model Naming: The public name of any Derivative
+      Model You publish, host, or distribute MUST begin with "Furedo" (for
+      example, "Furedo-TTS-1-Nano-<YourVariant>" or "Furedo-<YourModelName>").
+  5.3 Prominent Attribution: You MUST prominently display "Built with
+      Furedo-TTS" (or "Built with Furedo") on any related website, model card,
+      GitHub/Hugging Face repository README, application UI, documentation, or
+      credits/about page.
+  5.4 License & Notice Retention: You MUST include a complete, unmodified copy
+      of this Agreement with every distribution of the Furedo-TTS Materials or
+      any Derivative Model, and retain the accompanying "NOTICE" file intact.
+  5.5 Trademark Boundary: Except as required by Sections 5.2–5.4, nothing in
+      this Agreement grants You any right to use Furedo or FenrirData
+      trademarks, logos, or trade names to imply official endorsement,
+      sponsorship, or affiliation by FenrirData.
+  5.6 Dataset & Output Redistribution Guard (Anti-Laundering): You may NOT
+      provide Outputs to any third party for, or knowing they will be used for,
+      model training or distillation, nor publish or distribute any dataset
+      containing Outputs, unless: (a) the recipient is bound in writing or by
+      the dataset license to Sections 1.4 and 5 of this Agreement; and (b) the
+      dataset is clearly labeled "Contains Furedo-TTS Outputs".
+
+6. PROVENANCE WATERMARKING
+  6.1 Provenance Identification: Releases of the Furedo-TTS Materials embed an
+      imperceptible provenance watermark ("FuredoMark") in generated Outputs to
+      support AI-generated content identification, authenticity verification,
+      and license-compliance auditing.
+  6.2 Prohibition on Removal or Circumvention: You may NOT intentionally
+      remove, alter, disable, overwrite, forge, obscure, or circumvent the
+      provenance watermark in the Furedo-TTS Materials or their Outputs, nor
+      develop, train, or deploy any tool, filter, or model intended to defeat
+      or strip such watermark. Ordinary media production workflows (including
+      trimming, resampling, lossy encoding, EQ, loudness normalization, and
+      mixing) not undertaken to defeat the watermark do not violate this
+      Section 6.2.
+
+7. RESTRICTIONS ON REVERSE ENGINEERING & EXTRACTION
+  7.1 No Reverse Engineering or Systematic Extraction: Except to the extent
+      expressly and non-waivably permitted by mandatory applicable law, You
+      may NOT:
+      (a) reverse engineer, decompile, disassemble, or attempt to derive
+          source code, proprietary rules, or internal subcomponents from any
+          compiled binary, runtime module, packaged model, or other component
+          of the Furedo-TTS Materials; OR
+      (b) systematically query, scrape, dump, or programmatically extract
+          underlying pronunciation rules, linguistic tables, or model behavior
+          from the Furedo-TTS Materials to reconstruct or clone a competing
+          frontend, lexicon, or synthesis engine.
+  7.2 Community Contributions: Optional pronunciation fixes or pull requests
+      voluntarily submitted to the repository's public override list are
+      licensed to FenrirData under CC0-1.0 for inclusion in future releases.
+
+8. ACCEPTABLE USE & ANTI-ABUSE
+You may NOT use the Furedo-TTS Materials or Outputs to:
+  (a) impersonate any living or deceased person without their explicit,
+      verifiable written consent, or conduct fraud, phishing, scams, voice
+      spoofing, or deceptive disinformation;
+  (b) generate unlawful, defamatory, harassing, or rights-infringing content;
+  (c) violate any applicable local, national, or international law, export
+      control, or regulation.
+
+9. DISCLAIMER OF WARRANTY, LIMITATION OF LIABILITY & INDEMNIFICATION
+  9.1 NO WARRANTY: TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE
+      FUREDO-TTS MATERIALS AND ALL OUTPUTS ARE PROVIDED "AS IS" AND "AS
+      AVAILABLE", WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EXPRESS,
+      IMPLIED, OR STATUTORY, INCLUDING WITHOUT LIMITATION ANY WARRANTIES OF
+      TITLE, NON-INFRINGEMENT, MERCHANTABILITY, ACCURACY, OR FITNESS FOR A
+      PARTICULAR PURPOSE.
+  9.2 LIMITATION OF LIABILITY: TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE
+      LAW, IN NO EVENT SHALL FENRIRDATA OR ITS AFFILIATES, OFFICERS, OR
+      EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+      EXEMPLARY, PUNITIVE, OR CONSEQUENTIAL DAMAGES (INCLUDING LOSS OF PROFITS,
+      DATA, OR GOODWILL) ARISING OUT OF OR RELATING TO THIS AGREEMENT OR THE
+      USE OR INABILITY TO USE THE FUREDO-TTS MATERIALS OR OUTPUTS, EVEN IF
+      ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+  9.3 INDEMNIFICATION: You agree to defend, indemnify, and hold harmless
+      FenrirData and its Affiliates from and against any third-party claims,
+      damages, liabilities, and reasonable legal fees arising out of Your
+      breach of this Agreement, Your unlawful use of the Furedo-TTS Materials
+      or Outputs, or Your unauthorized Commercial or Standalone TTS Service
+      deployment.
+
+10. TERM, TERMINATION, PATENT RETALIATION & SURVIVAL
+  10.1 Breach & Termination: This Agreement is effective until terminated.
+       Your rights under this Agreement shall terminate AUTOMATICALLY:
+       (a) immediately upon any willful breach of Sections 3, 4, 5.1, 5.6, 6.2,
+           7.1, or 8; or
+       (b) upon failure to cure any other breach within fifteen (15) days after
+           written notice from FenrirData.
+       Upon termination, You must immediately cease all use and distribution
+       of the Furedo-TTS Materials and Derivative Models.
+  10.2 Patent Litigation Retaliation: If You or any of Your Affiliates
+       institute or participate in any patent litigation or claim against
+       FenrirData or any other entity alleging that the Furedo-TTS Materials
+       or any portion thereof infringes a patent, all licenses granted to You
+       under this Agreement shall terminate automatically and immediately as
+       of the date such litigation or claim is filed.
+  10.3 Survival: Sections 1, 3, 4, 5.1, 5.6, 6, 7, 8, 9, 10, and 11 shall
+       survive any termination of this Agreement.
+
+11. GOVERNING LAW, EXCLUSIVE JURISDICTION & GENERAL PROVISIONS
+  11.1 Governing Law & Venue: This Agreement shall be governed by and construed
+       in accordance with the laws of Taiwan (Republic of China), without
+       regard to its conflict-of-law principles. Any dispute, controversy, or
+       claim arising out of or relating to this Agreement or the Furedo-TTS
+       Materials shall be submitted to the exclusive jurisdiction of the Taiwan
+       Taipei District Court (臺灣臺北地方法院) as the court of first instance,
+       unless otherwise required by mandatory applicable law; PROVIDED,
+       HOWEVER, that nothing herein shall limit FenrirData's right to seek
+       injunctive, equitable, or intellectual-property enforcement relief
+       (including statutory takedown notices such as DMCA or platform abuse
+       enforcement) in any court or forum of competent jurisdiction worldwide.
+  11.2 Severability: If any provision of this Agreement is held invalid or
+       unenforceable by a court of competent jurisdiction, such provision shall
+       be enforced to the maximum extent permissible and the remaining
+       provisions shall remain in full force and effect.
+  11.3 No Waiver & Entire Agreement: Failure by FenrirData to enforce any
+       provision shall not constitute a waiver of future enforcement. This
+       Agreement constitutes the entire agreement between You and FenrirData
+       regarding the Furedo-TTS Materials (unless superseded by a separate
+       signed Commercial License) and the English text shall control in the
+       event of any conflict with a translated summary.
+  11.4 Third-Party Components: Third-party open-source components identified in
+       NOTICE (including ONNX Runtime Web and open-source pronunciation lexicon
+       sources) are licensed under their respective original licenses, which
+       prevail solely with respect to those unmodified third-party components.
+       Nothing in this Agreement restricts rights granted under those
+       third-party licenses.
+
+Enterprise Commercial, API & Distillation Licensing: support@fenrirdata.com | https://fenrirdata.com

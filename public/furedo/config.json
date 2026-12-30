@@ -1,0 +1,22 @@
+{
+  "model_type": "furedo_tts",
+  "name": "Furedo-TTS-1-Nano",
+  "version": "1.1.0",
+  "sample_rate": 24000,
+  "languages": [
+    "zh",
+    "nan",
+    "en",
+    "ja",
+    "ko"
+  ],
+  "speakers": {
+    "female": 0,
+    "male": 1
+  },
+  "format": "onnx",
+  "files": {
+    "model": "models/furedo_tts_1_nano.onnx",
+    "frontend": "models/furedo_g2p_core.wasm.gz"
+  }
+}

@@ -1,0 +1,262 @@
+import { Converter } from "opencc-js/cn2t";
+import { isEcho } from "./echo.js";
+import { createOrb } from "./orb.js";
+
+const $ = (id) => document.getElementById(id);
+const LANGS = { zh: "中文", en: "English", ja: "日本語", ko: "한국어" };
+const BCP = { zh: "zh-Hant", en: "en", ja: "ja", ko: "ko" };
+const toTW = Converter({ from: "cn", to: "twp" });
+const zhTW = (text, lang) => (lang === "zh" ? toTW(text) : text);
+
+for (const [k, v] of Object.entries(LANGS)) for (const id of ["a", "b"]) $(id).add(new Option(v, k));
+$("a").value = localStorage.a ?? "zh"; $("b").value = localStorage.b ?? "en";
+
+// ---------- workers ----------
+const asr = new Worker(new URL("./asr-worker.js", import.meta.url), { type: "module" });
+const mt = new Worker(new URL("./mt-worker.js", import.meta.url), { type: "module" });
+const tts = new Worker("./tts-worker.js");
+const files = new Map();
+let loading = false;
+function progress({ url, loaded, total }) {
+  if (!loading) return; // late messages must not cover an error
+  files.set(url, [loaded, total]);
+  let a = 0, b = 0;
+  for (const [l, t] of files.values()) { a += l; b += t; }
+  $("bar").value = b ? a / b : 0;
+  status(`下載模型中 ${(a / 1e6).toFixed(0)} / ${(b / 1e6).toFixed(0)} MB`);
+}
+const status = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
+/** Send a request and resolve when the worker answers `ready`. */
+const ask = (w, msg) => new Promise((ok, no) => {
+  const h = ({ data }) => {
+    if (data.type === "ready") { w.removeEventListener("message", h); ok(data); }
+    else if (data.type === "error" && data.id === undefined) { w.removeEventListener("message", h); no(new Error(data.message)); }
+  };
+  w.addEventListener("message", h); w.addEventListener("error", (e) => no(new Error(e.message || "背景程式載入失敗")), { once: true }); w.postMessage(msg);
+});
+
+// ---------- translation engines ----------
+const hasF16 = await navigator.gpu?.requestAdapter().then((x) => x?.features.has("shader-f16")).catch(() => false);
+const chrome = new Map(); // "zh>en" -> Translator
+async function refreshEngines() {
+  const a = $("a").value, b = $("b").value, keep = $("engine").value || localStorage.engine;
+  const list = [["bergamot", "Firefox 離線翻譯（約 70–140 MB）"]];
+  if ("Translator" in self) {
+    const ok = await Promise.all([[a, b], [b, a]].map(([s, t]) => Translator.availability({ sourceLanguage: BCP[s], targetLanguage: BCP[t] }).catch(() => "unavailable")));
+    if (!ok.includes("unavailable")) list.unshift(["chrome", "Chrome 內建翻譯（建議）"]);
+  }
+  if (hasF16) list.push(["hymt", "高品質（Hy-MT3，約 1.1 GB，需獨立顯卡）"]);
+  $("engine").replaceChildren(...list.map(([v, l]) => new Option(l, v)));
+  if (list.some(([v]) => v === keep)) $("engine").value = keep;
+}
+/**
+ * Chrome only lets a click start a language-pack download, so call this before any await in the click handler.
+ * One click covers one download; a first-time pair needs two, hence `again`.
+ */
+async function openChromeTranslators(a, b) {
+  const before = chrome.size;
+  const results = await Promise.allSettled([[a, b], [b, a]].map(async ([s, t]) => {
+    if (!chrome.has(s + ">" + t)) chrome.set(s + ">" + t, await Translator.create({ sourceLanguage: BCP[s], targetLanguage: BCP[t] }));
+  }));
+  const failed = results.find((x) => x.status === "rejected")?.reason;
+  if (failed?.name === "NotAllowedError" && chrome.size > before) return "again";
+  if (failed) throw failed;
+  return "ready";
+}
+/** Resolves to the engine actually in use. */
+async function loadEngine(engine, a, b, opening) {
+  if (engine === "chrome") {
+    try { return (await opening) === "again" ? "again" : engine; } catch (e) { console.warn("Chrome translator unavailable, using Bergamot", e); engine = "bergamot"; }
+  }
+  await ask(mt, { type: "load", engine, a, b, base: new URL("./mt/", location.href).href });
+  return engine;
+}
+
+// ---------- pipeline: clause -> translate -> speak ----------
+const turns = new Map(), played = [];
+let nextId = 0, cfg = null, micStart = 0;
+const partial = Object.assign(document.createElement("p"), { id: "partial" });
+const wall = (sample) => micStart + sample / 16; // audio clock -> performance.now()
+const heardOurselves = ({ text, lang, start, end }) => isEcho(zhTW(text, lang), wall(start), wall(end), played);
+
+/** SenseVoice writes "eleven thirty" as "1130", which gets translated as a year. */
+const fixTimes = (text, lang) => (lang === "en" ? text.replace(/\b(at|by|until|till|before|after) (1[0-2]|[1-9])([0-5]\d)\b/gi, "$1 $2:$3") : text);
+
+function onFinal(m) {
+  if (cfg.live && heardOurselves(m)) return;
+  const from = m.lang, to = from === cfg.a ? cfg.b : cfg.a, id = nextId++, el = document.createElement("article");
+  const text = fixTimes(zhTW(m.text, from), from);
+  el.className = `turn ${from === cfg.a ? "a" : "b"}`;
+  el.innerHTML = '<p class="src"></p><p class="dst">…</p><p class="meta"></p>';
+  el.children[0].textContent = text; el.children[0].lang = BCP[from]; el.children[1].lang = BCP[to];
+  $("log").insertBefore(el, partial);
+  turns.set(id, { el, to, since: cfg.live ? wall(m.end) : stoppedAt });
+  scroll();
+  if (cfg.engine === "chrome") {
+    const t = performance.now();
+    chrome.get(from + ">" + to).translate(text).then((r) => onTranslated({ id, text: r, ms: performance.now() - t }), (e) => onError({ id, message: e.message }));
+  } else mt.postMessage({ type: "translate", engine: cfg.engine, id, text, from, to });
+}
+function onTranslated({ id, text, ms }) {
+  const turn = turns.get(id);
+  turn.text = zhTW(text, turn.to); turn.mt = ms;
+  turn.el.children[1].textContent = turn.text;
+  scroll();
+  // Catch up when speech output lags behind the speaker.
+  const backlog = playHead - outCtx.currentTime;
+  tts.postMessage({ type: "speak", id, text: turn.text, lang: turn.to, spk: +$("voice").value, speed: backlog > 3 ? 1.35 : backlog > 1.5 ? 1.2 : 1.05 });
+}
+function onError({ id, message }) {
+  const turn = turns.get(id);
+  if (turn) { turn.el.children[1].textContent = `（失敗：${message}）`; turns.delete(id); } else status(message, true);
+}
+const scroll = () => { $("log").scrollTop = $("log").scrollHeight; };
+
+asr.onmessage = ({ data }) => {
+  if (data.type === "progress") progress(data);
+  else if (data.type === "partial") {
+    const show = cfg && data.text && !(cfg.live && heardOurselves(data));
+    partial.textContent = show ? zhTW(data.text, data.lang) : "";
+    partial.className = show && data.lang === cfg.b ? "b" : "a";
+    scroll();
+  }
+  else if (data.type === "final") onFinal(data);
+  else if (data.type === "flushed") { partial.textContent = ""; finishing = false; if (!cfg.live) status(data.empty ? "沒有聽到說話，請再試一次" : ""); }
+  else if (data.type === "error") onError(data);
+};
+mt.onmessage = ({ data }) => { if (data.type === "progress") progress(data); else if (data.type === "result") onTranslated(data); else if (data.type === "error") onError(data); };
+tts.onmessage = ({ data }) => { if (data.type === "audio") play(data); else if (data.type === "error") onError(data); };
+
+// ---------- playback ----------
+let outCtx = null, speaker = null, playHead = 0, stoppedAt = 0;
+const sounding = new Set();
+/** A new recording interrupts whatever is still being read out. */
+function stopPlayback() { for (const n of sounding) n.stop(); playHead = 0; played.length = 0; }
+const isPlaying = (tailMs) => outCtx && playHead + tailMs / 1000 > outCtx.currentTime;
+function play({ id, pcm, ms }) {
+  const turn = turns.get(id), buffer = outCtx.createBuffer(1, pcm.length, 24000), node = outCtx.createBufferSource();
+  buffer.copyToChannel(pcm, 0);
+  node.buffer = buffer; node.connect(speaker);
+  const at = Math.max(outCtx.currentTime + 0.01, playHead), wait = (at - outCtx.currentTime) * 1000, from = performance.now() + wait;
+  node.start(at);
+  sounding.add(node);
+  playHead = at + buffer.duration;
+  played.push({ text: turn.text, from, to: from + buffer.duration * 1000 });
+  if (played.length > 20) played.shift();
+  turn.el.children[2].textContent = `延遲 ${((from - turn.since) / 1000).toFixed(1)} 秒`;
+  turn.el.children[2].title = `翻譯 ${turn.mt.toFixed(0)} ms，語音 ${ms.toFixed(0)} ms，排隊 ${wait.toFixed(0)} ms`;
+  setTimeout(() => turn.el.classList.add("playing"), wait);
+  node.onended = () => { sounding.delete(node); turn.el.classList.remove("playing"); turns.delete(id); };
+}
+
+// ---------- microphone ----------
+const LOCKED = ["a", "b", "engine"], modes = [...document.querySelectorAll("[name=mode]")];
+const isLive = () => modes[0].checked;
+const idleLabel = () => { $("micLabel").textContent = isLive() ? "開始翻譯" : "開始錄音"; };
+const lock = (on) => { for (const el of [...LOCKED.map($), ...modes]) el.disabled = on; };
+if (localStorage.mode === "record") modes[1].checked = true;
+for (const m of modes) m.onchange = () => { localStorage.mode = m.value; idleLabel(); };
+idleLabel();
+
+let mic = null, core = null;
+function loadCore() {
+  core ??= Promise.all([ask(asr, { type: "init" }), ask(tts, { type: "init" })]);
+  core.catch(() => { core = null; });
+  return core;
+}
+async function start() {
+  if (!outCtx) {
+    outCtx = new AudioContext({ latencyHint: "interactive" });
+    speaker = outCtx.createAnalyser(); // everything spoken passes through, so the orb can follow it
+    speaker.fftSize = 1024;
+    speaker.connect(outCtx.destination);
+  }
+  outCtx.resume();
+  const a = $("a").value, b = $("b").value, want = $("engine").value;
+  const opening = want === "chrome" ? openChromeTranslators(a, b) : null;
+  opening?.catch(() => {}); // handled in loadEngine
+  $("mic").disabled = true; $("bar").hidden = false; status("準備模型中…");
+  loading = true;
+  stopPlayback();
+  let stream;
+  try {
+    // Ask for the mic first: there is no point downloading models if it is denied.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const [[info], engine] = await Promise.all([loadCore(), loadEngine(want, a, b, opening)]);
+    if (engine === "again") {
+      stream.getTracks().forEach((t) => t.stop());
+      status("第一個語言包已就緒，請再按一次以下載另一個方向（只需一次）");
+      loading = false; $("mic").disabled = false; $("bar").hidden = true;
+      return;
+    }
+    cfg = { a, b, engine, live: isLive() };
+    Object.assign(localStorage, { a, b, engine: want, loaded: 1 });
+    asr.postMessage({ type: "config", langs: [a, b], live: cfg.live });
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    await ctx.audioWorklet.addModule("./mic-worklet.js");
+    const node = new AudioWorkletNode(ctx, "mic", { numberOfOutputs: 0 });
+    let first = true;
+    node.port.onmessage = ({ data }) => {
+      if (first) { micStart = performance.now() - data.length / 16; first = false; }
+      if ($("half").checked && isPlaying(200)) data = new Float32Array(data.length);
+      asr.postMessage({ type: "audio", pcm: data }, [data.buffer]);
+    };
+    const input = ctx.createMediaStreamSource(stream), meter = ctx.createAnalyser();
+    meter.fftSize = 512;
+    input.connect(node); input.connect(meter);
+    mic = { ctx, stream, meter, lock: await navigator.wakeLock?.request("screen").catch(() => null) };
+    $("log").querySelector(".hint")?.remove();
+    $("log").append(partial);
+    status(cfg.live ? `聆聽中，說${LANGS[a]}或 ${LANGS[b]} 都可以` : "錄音中，說完再按一次");
+    $("status").title = `辨識：${info.device}，翻譯：${engine}`;
+    $("mic").setAttribute("aria-pressed", "true"); $("micLabel").textContent = cfg.live ? "停止" : "結束並翻譯";
+    lock(true);
+  } catch (e) {
+    stream?.getTracks().forEach((t) => t.stop());
+    status(e.name === "NotAllowedError" ? "沒有麥克風權限，請在瀏覽器網址列允許後再試。" : `啟動失敗：${e.message}`, true);
+  }
+  loading = false;
+  $("mic").disabled = false; $("bar").hidden = true;
+}
+function stop() {
+  stoppedAt = performance.now();
+  mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic.lock?.release(); mic = null;
+  asr.postMessage({ type: "stop" });
+  finishing = true;
+  status(cfg.live ? "已停止" : "翻譯中…");
+  $("mic").setAttribute("aria-pressed", "false"); idleLabel();
+  lock(false);
+}
+$("mic").onclick = () => (mic ? stop() : start());
+
+// ---------- orb ----------
+let finishing = false; // stopped, but the last words are still being recognised
+const samples = new Float32Array(1024);
+function loudness(analyser) {
+  if (!analyser) return 0;
+  const x = samples.subarray(0, analyser.fftSize);
+  analyser.getFloatTimeDomainData(x);
+  let sum = 0;
+  for (const v of x) sum += v * v;
+  const db = 10 * Math.log10(sum / x.length + 1e-10);
+  return Math.min(1, Math.max(0, (db + 50) / 38)); // -50 dB (room noise) .. -12 dB (loud speech)
+}
+function orbState() {
+  if (loading) return "thinking";
+  if (isPlaying(0)) return "speaking";
+  // While live, a voice in the mic matters more than a translation in flight.
+  if ((turns.size || finishing) && !(mic && loudness(mic.meter) > 0.35)) return "thinking";
+  return mic ? "listening" : "idle";
+}
+const drawn = createOrb($("orb"), orbState, (s) => (s === "speaking" ? loudness(speaker) : s === "listening" ? loudness(mic?.meter) : 0));
+$("mic").classList.toggle("flat", !drawn);
+
+// ---------- language selection ----------
+let last = { a: $("a").value, b: $("b").value };
+for (const [id, other] of [["a", "b"], ["b", "a"]]) $(id).onchange = () => {
+  if ($(id).value === $(other).value) $(other).value = last[id];
+  last = { a: $("a").value, b: $("b").value };
+  refreshEngines();
+};
+await refreshEngines();
+if (localStorage.loaded) loadCore().catch(() => {}); // returning visitor: warm up before the first tap
