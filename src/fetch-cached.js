@@ -1,26 +1,47 @@
-// Download once, keep in CacheStorage, report progress.
+// Download once and keep in CacheStorage in 8 MB parts, so an interrupted download (or a phone that
+// kills the page) resumes where it stopped, and no more than one extra part is ever held in memory.
+const NAME = "live-translate-v3", PART = 8 << 20;
+const cleaned = globalThis.caches?.keys().then((all) => Promise.all(all.filter((k) => /^live-translate-/.test(k) && k !== NAME).map((k) => caches.delete(k)))).catch(() => {});
+
 export async function fetchCached(url, onProgress) {
-  const cache = await caches.open("live-translate-v2").catch(() => null);
-  const hit = await cache?.match(url);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
-  const res = await fetch(url);
+  await cleaned;
+  const cache = await globalThis.caches?.open(NAME).catch(() => null);
+  const save = (key, body) => cache?.put(`${url}?${key}`, new Response(body)).catch(() => {}); // full disk: just download again next time
+  const meta = await cache?.match(`${url}?meta`);
+  let bytes = null, loaded = 0, parts = 0;
+  if (meta) {
+    bytes = new Uint8Array(+(await meta.text()));
+    while (loaded < bytes.length) {
+      const hit = await cache.match(`${url}?part=${parts}`), data = hit && new Uint8Array(await hit.arrayBuffer());
+      if (data?.length !== Math.min(PART, bytes.length - loaded)) break;
+      bytes.set(data, loaded); loaded += data.length; parts++;
+    }
+    if (loaded === bytes.length) return bytes;
+  }
+
+  const res = await fetch(url, loaded ? { headers: { Range: `bytes=${loaded}-` } } : {});
   const html = res.headers.get("content-type")?.includes("text/html"); // single-page hosts answer 200 + index.html for missing files
   if (!res.ok || html) throw new Error(`下載失敗 HTTP ${res.status}: ${url}`);
-  const total = +res.headers.get("content-length") || 0, reader = res.body.getReader();
-  // Write straight into one buffer: holding parts, a Blob and the result at once triples the peak on phones.
-  let bytes = new Uint8Array(total || 1 << 20);
-  let loaded = 0;
+  if (loaded && res.status !== 206) loaded = parts = 0; // server ignored the range: start over
+  const total = loaded ? bytes.length : +res.headers.get("content-length") || 0;
+  if (!loaded) bytes = new Uint8Array(total || 1 << 20);
+  // Only big binaries are resumable: small text may be sent compressed, where content-length is not the real size.
+  if (!loaded && total > 2 * PART) await save("meta", String(total));
+  const reader = res.body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (loaded + value.length > bytes.length) { // no or wrong content-length
+    if (loaded + value.length > bytes.length) {
       const bigger = new Uint8Array(Math.max(bytes.length * 2, loaded + value.length));
       bigger.set(bytes.subarray(0, loaded)); bytes = bigger;
     }
     bytes.set(value, loaded); loaded += value.length;
-    onProgress?.(url, loaded, total);
+    onProgress?.(url, loaded, Math.max(total, loaded));
+    while (loaded >= (parts + 1) * PART) { await save(`part=${parts}`, bytes.slice(parts * PART, (parts + 1) * PART)); parts++; }
   }
+  if (total > 2 * PART && loaded < total) throw new Error("下載中斷，請再試一次（會從中斷處繼續）");
   if (loaded < bytes.length) bytes = bytes.slice(0, loaded);
-  await cache?.put(url, new Response(bytes)).catch(() => {}); // quota errors: just re-download next time
+  if (loaded > parts * PART) await save(`part=${parts}`, bytes.slice(parts * PART));
+  await save("meta", String(loaded));
   return bytes;
 }

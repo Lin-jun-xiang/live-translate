@@ -11,10 +11,15 @@ const zhTW = (text, lang) => (lang === "zh" ? toTW(text) : text);
 for (const [k, v] of Object.entries(LANGS)) for (const id of ["a", "b"]) $(id).add(new Option(v, k));
 $("a").value = localStorage.a ?? "zh"; $("b").value = localStorage.b ?? "en";
 
+const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const phone = ios || /Android/i.test(navigator.userAgent);
+const threads = phone || !crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 1); // every thread loads the engine again
+
 // ---------- workers ----------
-const asr = new Worker(new URL("./asr-worker.js", import.meta.url), { type: "module" });
+let asr = newAsr();
+function newAsr() { return new Worker(new URL("./asr-worker.js", import.meta.url), { type: "module" }); }
 const mt = new Worker(new URL("./mt-worker.js", import.meta.url), { type: "module" });
-const tts = new Worker("./tts-worker.js");
+let tts = new Worker("./tts-worker.js");
 const files = new Map();
 let loading = false;
 function progress({ url, loaded, total }) {
@@ -22,9 +27,10 @@ function progress({ url, loaded, total }) {
   files.set(url, [loaded, total]);
   let a = 0, b = 0;
   for (const [l, t] of files.values()) { a += l; b += t; }
-  $("bar").value = b ? a / b : 0;
+  $("bar").hidden = false; $("bar").value = b ? a / b : 0;
   status(`下載模型中 ${(a / 1e6).toFixed(0)} / ${(b / 1e6).toFixed(0)} MB`);
 }
+const stage = ({ text }) => { if (loading) { $("bar").hidden = true; status(text); } };
 const status = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
 /** Send a request and resolve when the worker answers `ready`. */
 const ask = (w, msg) => new Promise((ok, no) => {
@@ -45,7 +51,7 @@ async function refreshEngines() {
     const ok = await Promise.all([[a, b], [b, a]].map(([s, t]) => Translator.availability({ sourceLanguage: BCP[s], targetLanguage: BCP[t] }).catch(() => "unavailable")));
     if (!ok.includes("unavailable")) list.unshift(["chrome", "Chrome 內建翻譯（建議）"]);
   }
-  if (hasF16) list.push(["hymt", "高品質（Hy-MT3，約 1.1 GB，需獨立顯卡）"]);
+  if (hasF16 && !phone) list.push(["hymt", "高品質（Hy-MT3，約 1.1 GB，需獨立顯卡）"]);
   $("engine").replaceChildren(...list.map(([v, l]) => new Option(l, v)));
   if (list.some(([v]) => v === keep)) $("engine").value = keep;
 }
@@ -68,13 +74,14 @@ async function loadEngine(engine, a, b, opening) {
   if (engine === "chrome") {
     try { return (await opening) === "again" ? "again" : engine; } catch (e) { console.warn("Chrome translator unavailable, using Bergamot", e); engine = "bergamot"; }
   }
-  await ask(mt, { type: "load", engine, a, b, base: new URL("./mt/", location.href).href });
+  await ask(mt, { type: "load", engine, a, b, base: new URL("./mt/", location.href).href, limit: ios ? 1 : phone ? 2 : undefined });
   return engine;
 }
 
 // ---------- pipeline: clause -> translate -> speak ----------
 const turns = new Map(), played = [];
 let nextId = 0, cfg = null, micStart = 0;
+let heard = ""; // language of the previous partial
 const partial = Object.assign(document.createElement("p"), { id: "partial" });
 const wall = (sample) => micStart + sample / 16; // audio clock -> performance.now()
 const heardOurselves = ({ text, lang, start, end }) => isEcho(zhTW(text, lang), wall(start), wall(end), played);
@@ -114,19 +121,26 @@ function onError({ id, message }) {
 }
 const scroll = () => { const m = $("log").parentElement; m.scrollTop = m.scrollHeight; };
 
-asr.onmessage = ({ data }) => {
+const onAsr = ({ data }) => {
   if (data.type === "progress") progress(data);
+  else if (data.type === "stage") stage(data);
   else if (data.type === "partial") {
     const show = cfg && data.text && !(cfg.live && heardOurselves(data));
     partial.textContent = show ? zhTW(data.text, data.lang) : "";
+    if (show && phone && cfg.engine === "bergamot") {
+      if (data.lang === heard) mt.postMessage({ type: "prepare", from: heard, to: heard === cfg.a ? cfg.b : cfg.a }); // same language twice: get ready
+      heard = data.lang;
+    }
     scroll();
   }
   else if (data.type === "final") onFinal(data);
   else if (data.type === "flushed") { partial.textContent = ""; finishing = false; if (!cfg.live) status(data.empty ? "沒有聽到說話，請再試一次" : ""); }
   else if (data.type === "error") onError(data);
 };
-mt.onmessage = ({ data }) => { if (data.type === "progress") progress(data); else if (data.type === "result") onTranslated(data); else if (data.type === "error") onError(data); };
-tts.onmessage = ({ data }) => { if (data.type === "audio") play(data); else if (data.type === "error") onError(data); };
+asr.onmessage = onAsr;
+mt.onmessage = ({ data }) => { if (data.type === "stage") stage(data); else if (data.type === "progress") progress(data); else if (data.type === "result") onTranslated(data); else if (data.type === "error") onError(data); };
+const onTts = ({ data }) => { if (data.type === "audio") play(data); else if (data.type === "error") onError(data); };
+tts.onmessage = onTts;
 
 // ---------- playback ----------
 let outCtx = null, speaker = null, playHead = 0, stoppedAt = 0;
@@ -165,15 +179,23 @@ if (localStorage.mode === "record") modes[1].checked = true;
 for (const m of modes) m.onchange = () => { localStorage.mode = m.value; idleLabel(); };
 idleLabel();
 
-const phone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const threads = phone || !crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 1); // every thread loads the engine again
-let mic = null, core = null;
-function loadCore() {
-  core ??= phone
-    ? ask(asr, { type: "init", threads }).then(async (info) => [info, await ask(tts, { type: "init", threads })]) // one at a time: lower peak
-    : Promise.all([ask(asr, { type: "init", threads }), ask(tts, { type: "init", threads })]);
-  core.catch(() => { core = null; });
-  return core;
+let mic = null, asrReady = null, ttsReady = null;
+// Each engine starts once. A failed one is thrown away with its memory, so trying again cannot pile up copies.
+const root = new URL("./", location.href).href;
+function loadAsr() {
+  asrReady ??= ask(asr, { type: "init", threads, base: root });
+  asrReady.catch(() => { asrReady = null; asr.terminate(); asr = newAsr(); asr.onmessage = onAsr; });
+  return asrReady;
+}
+function loadTts() {
+  ttsReady ??= (stage({ text: "正在啟動語音合成…" }), ask(tts, { type: "init", threads }));
+  ttsReady.catch(() => { ttsReady = null; tts.terminate(); tts = new Worker("./tts-worker.js"); tts.onmessage = onTts; });
+  return ttsReady;
+}
+async function loadCore() {
+  if (!phone) return Promise.all([loadAsr(), loadTts()]);
+  const info = await loadAsr(); // phones: one at a time, for a lower peak
+  return [info, await loadTts()];
 }
 async function start() {
   if (!outCtx) {
@@ -188,7 +210,10 @@ async function start() {
   opening?.catch(() => {}); // handled in loadEngine
   enable(false); $("bar").hidden = false; status("準備模型中…");
   loading = true;
+  sessionStorage.busy = 1;
   stopPlayback();
+  const ctx = new AudioContext({ sampleRate: 16000 }); // iPhones only let a tap start audio, so before any await
+  ctx.resume();
   let stream;
   try {
     // Ask for the mic first: there is no point downloading models if it is denied.
@@ -197,6 +222,7 @@ async function start() {
       ? [await loadCore(), await loadEngine(want, a, b, opening)]
       : await Promise.all([loadCore(), loadEngine(want, a, b, opening)]);
     if (engine === "again") {
+      ctx.close();
       stream.getTracks().forEach((t) => t.stop());
       status("第一個語言包已就緒，請再按一次以下載另一個方向（只需一次）");
       loading = false; enable(true); $("bar").hidden = true;
@@ -205,7 +231,6 @@ async function start() {
     cfg = { a, b, engine, live: isLive() };
     Object.assign(localStorage, { a, b, engine: want, loaded: 1 });
     asr.postMessage({ type: "config", langs: [a, b], live: cfg.live });
-    const ctx = new AudioContext({ sampleRate: 16000 });
     await ctx.audioWorklet.addModule("./mic-worklet.js");
     const node = new AudioWorkletNode(ctx, "mic", { numberOfOutputs: 0 });
     let first = true;
@@ -226,12 +251,15 @@ async function start() {
     lock(true);
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop());
+    ctx.close();
     status(e.name === "NotAllowedError" ? "沒有麥克風權限，請在瀏覽器網址列允許後再試。" : /memory/i.test(e.message) ? `裝置記憶體不足（${e.message}）。請關閉其他分頁和 App 後重新整理再試。` : `啟動失敗：${e.message}`, true);
   }
   loading = false;
+  if (!mic) delete sessionStorage.busy;
   enable(true); $("bar").hidden = true;
 }
 function stop() {
+  delete sessionStorage.busy;
   stoppedAt = performance.now();
   mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic.lock?.release(); mic = null;
   asr.postMessage({ type: "stop" });
@@ -251,6 +279,12 @@ $("clear").onclick = () => {
   if (!mic) { document.body.classList.remove("talk"); status(""); }
 };
 $("first").hidden = !!localStorage.loaded;
+// Phones that run out of memory silently reload the page. Say so instead of looking as if nothing happened.
+if (sessionStorage.busy) {
+  delete sessionStorage.busy;
+  status("剛才網頁被系統重新載入，可能是記憶體不足。請關閉其他分頁和 App 再試，已下載的部分會保留。", true);
+}
+addEventListener("pagehide", () => { delete sessionStorage.busy; });
 
 // ---------- orb ----------
 let finishing = false; // stopped, but the last words are still being recognised
@@ -282,4 +316,4 @@ for (const [id, other] of [["a", "b"], ["b", "a"]]) $(id).onchange = () => {
   refreshEngines();
 };
 await refreshEngines();
-if (localStorage.loaded) loadCore().catch(() => {}); // returning visitor: warm up before the first tap
+if (localStorage.loaded && !phone) loadCore().catch(() => {}); // returning visitor: warm up before the first tap

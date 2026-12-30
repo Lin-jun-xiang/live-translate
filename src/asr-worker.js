@@ -5,7 +5,7 @@ import { stableClause } from "./segmenter.js";
 import { fetchCached } from "./fetch-cached.js";
 
 const HF = "https://huggingface.co/onnx-community/";
-const SV = HF + "SenseVoiceSmall-ONNX/resolve/main/", VAD = HF + "silero-vad/resolve/main/onnx/model.onnx";
+const SV = HF + "SenseVoiceSmall-ONNX/resolve/4467dde565bc7156c181252ad1d22e09a2b9991a/", VAD = HF + "silero-vad/resolve/main/onnx/model.onnx";
 const SR = 16000, HOP = 512, CTX = 64;
 const PREROLL = 10 * HOP, END_SILENCE = 0.35 * SR, DECODE_EVERY = 0.3 * SR, MAX_SEGMENT = 12 * SR;
 
@@ -23,24 +23,29 @@ function reset() {
 }
 const concat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
-async function init(threads) {
+async function init({ threads, base }) {
   ort.env.wasm.numThreads = threads;
   const progress = (url, loaded, total) => postMessage({ type: "progress", url, loaded, total });
   const json = async (f) => JSON.parse(new TextDecoder().decode(await fetchCached(SV + f)));
-  const [prep, config, tok, weights, vadBytes] = await Promise.all([
+  // The graph is ours (scripts/split-asr-graph.mjs) and points into the original file, pinned above, for its weights.
+  // That lets WebGPU take them directly: 50 MB of WASM memory instead of 400.
+  let [prep, config, tok, weights, vadBytes, graph] = await Promise.all([
     json("preprocessor_config.json"), json("config.json"), json("tokenizer.json"),
-    fetchCached(SV + "onnx/model_q4.onnx", progress), fetchCached(VAD, progress),
+    fetchCached(SV + "onnx/model_q4.onnx", progress), fetchCached(VAD, progress), fetchCached(base + "asr/sensevoice-q4.graph.onnx"),
   ]);
   vad = await ort.InferenceSession.create(vadBytes, { executionProviders: ["wasm"] });
+  const create = (ep) => ort.InferenceSession.create(graph, { executionProviders: [ep], externalData: [{ path: "weights", data: weights }] });
+  postMessage({ type: "stage", text: "正在啟動語音辨識…" });
   let session, device = "wasm";
   if (await navigator.gpu?.requestAdapter().catch(() => null)) {
     try {
-      session = await ort.InferenceSession.create(weights, { executionProviders: ["webgpu"] });
+      session = await create("webgpu");
       await new SenseVoice(ort, session, prep, config, tok).transcribe(new Float32Array(SR), langs); // compile shaders
       device = "webgpu";
     } catch (e) { console.warn("SenseVoice WebGPU failed, using WASM", e); session = null; }
   }
-  session ??= await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+  session ??= await create("wasm");
+  weights = graph = null;
   model = new SenseVoice(ort, session, prep, config, tok);
   reset();
   postMessage({ type: "ready", device });
@@ -115,7 +120,7 @@ async function pump() {
 
 const fail = (e) => postMessage({ type: "error", message: String(e?.message ?? e) });
 onmessage = ({ data: m }) => {
-  if (m.type === "init") init(m.threads).catch(fail);
+  if (m.type === "init") init(m).catch(fail);
   else if (m.type === "config") ({ langs, live } = m);
   else if (m.type === "audio") { queue.push(m.pcm); pump().catch(fail); }
   else if (m.type === "stop") { flush = true; pump().catch(fail); }
