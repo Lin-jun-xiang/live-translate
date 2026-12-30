@@ -108,6 +108,7 @@ function onFinal(m) {
 }
 function onTranslated({ id, text, ms }) {
   const turn = turns.get(id);
+  if (!/[\p{L}\p{N}]/u.test(text)) return onError({ id, message: "翻譯不出來，請換個說法" });
   turn.text = zhTW(text, turn.to); turn.mt = ms;
   turn.el.children[1].textContent = turn.text;
   scroll();
@@ -117,7 +118,7 @@ function onTranslated({ id, text, ms }) {
 }
 function onError({ id, message }) {
   const turn = turns.get(id);
-  if (turn) { turn.el.children[1].textContent = `（失敗：${message}）`; turns.delete(id); } else status(message, true);
+  if (turn) { turn.el.children[1].textContent = `（${message}）`; turns.delete(id); } else status(message, true);
 }
 const scroll = () => { const m = $("log").parentElement; m.scrollTop = m.scrollHeight; };
 
@@ -149,6 +150,7 @@ const sounding = new Set();
 function stopPlayback() { for (const n of sounding) n.stop(); playHead = 0; played.length = 0; }
 const isPlaying = (tailMs) => outCtx && playHead + tailMs / 1000 > outCtx.currentTime;
 function play({ id, pcm, ms }) {
+  if (!pcm.length) { turns.delete(id); return; } // nothing pronounceable: the text is still on screen
   const turn = turns.get(id), buffer = outCtx.createBuffer(1, pcm.length, 24000), node = outCtx.createBufferSource();
   buffer.copyToChannel(pcm, 0);
   node.buffer = buffer; node.connect(speaker);

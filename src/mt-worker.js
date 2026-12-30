@@ -53,7 +53,10 @@ async function load({ engine, a, b, base: from, limit: max }) {
 
 async function translate({ engine, text, from, to }) {
   if (engine !== "hymt") {
-    for (const key of path(from, to)) text = await (await direction(key))(text);
+    for (const key of path(from, to)) {
+      const run = await direction(key);
+      text = (await run(text)) || (await run(text.replace(/[\p{P}\s]+$/u, ""))); // very short sentences sometimes come back empty
+    }
     return text;
   }
   const content = `Translate the following text into ${NAMES[to]}. Note that you should only output the translated result without any additional explanation:\n\n${text}`;

@@ -75,6 +75,13 @@ export function features(pcm, cfg) {
 export const joinTokens = (tokens) => tokens.map((t) => t.p).join("").replaceAll("▁", " ")
   .replace(/(?<=[\u3040-\u30ff\u3400-\u9fff、。，？！]) +| +(?=[\u3040-\u30ff\u3400-\u9fff、。，？！])/g, "").trim();
 
+/** Text written in the wrong script is a sign that the language was wrong. */
+function scriptBonus(text, lang) {
+  const n = (re) => text.match(re)?.length ?? 0, kana = n(/[\u3040-\u30ff]/g), han = n(/[\u3400-\u9fff]/g), hangul = n(/[\uac00-\ud7af]/g), latin = n(/[a-z]/gi);
+  const right = { zh: han, ja: kana + han, ko: hangul, en: latin }[lang], all = kana + han + hangul + latin;
+  return all ? (right / all - 1) * 1.5 : 0;
+}
+
 export class SenseVoice {
   constructor(ort, session, prep, config, tokenizer) {
     Object.assign(this, { ort, session, prep, config });
@@ -90,8 +97,11 @@ export class SenseVoice {
     const f = features(pcm, this.prep);
     if (!f) return { text: "", lang: langs[0], tokens: [] };
     const r = await this.run(f, "auto", langs);
-    // The model picked something else (e.g. Cantonese or Japanese for short Mandarin): decode again, forced.
-    return r.detected === r.lang ? r : this.run(f, r.lang, langs);
+    if (langs.includes("ja") && r.detected === "zh" && /[\u3040-\u30ff]{2}/.test(r.text)) return this.run(f, "ja", langs); // kana is never Chinese
+    if (r.detected === r.lang) return r;
+    // The model heard a third language (short or accented speech): try both of ours and keep the more confident one.
+    const [x, y] = [await this.run(f, langs[0], langs), await this.run(f, langs[1], langs)];
+    return y.confidence > x.confidence ? y : x;
   }
 
   async run(f, prompt, langs) {
@@ -104,7 +114,7 @@ export class SenseVoice {
     });
     const [, T, V] = logits.dims, d = logits.data;
     const tokens = []; // { p: piece, at: sample offset }, first 4 frames are prompt tokens
-    let prev = -1, detected = null;
+    let prev = -1, detected = null, sum = 0;
     // Frame 0 carries the language-ID distribution; compare only the two languages in use.
     this.lid ??= Object.fromEntries(Object.keys(this.config.lid_dict).map((l) => [l, this.vocab.indexOf(`<|${l}|>`)]));
     const score = (l) => (l === "zh" ? Math.max(d[this.lid.zh], d[this.lid.yue]) : d[this.lid[l]]);
@@ -116,11 +126,16 @@ export class SenseVoice {
         const p = this.vocab[best] ?? "";
         const tag = /^<\|(.*)\|>$/.exec(p);
         if (tag) { if (tag[1] in this.config.lid_dict) detected = tag[1]; }
-        else if (!/^<.*>$/.test(p)) tokens.push({ p, at: Math.max(0, t - 4) * this.prep.lfr_n * SHIFT });
+        else if (!/^<.*>$/.test(p)) {
+          let z = 0; // log-softmax of the winner
+          for (let k = 0, o = t * V; k < V; k++) z += Math.exp(d[o + k] - bv);
+          sum -= Math.log(z);
+          tokens.push({ p, at: Math.max(0, t - 4) * this.prep.lfr_n * SHIFT });
+        }
       }
       prev = best;
     }
     logits.dispose?.();
-    return { text: joinTokens(tokens), lang, detected, tokens };
+    return { text: joinTokens(tokens), lang, detected, tokens, confidence: tokens.length ? sum / tokens.length + scriptBonus(joinTokens(tokens), lang) : -Infinity };
   }
 }
