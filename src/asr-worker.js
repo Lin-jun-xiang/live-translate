@@ -11,6 +11,7 @@ const PREROLL = 10 * HOP, END_SILENCE = 0.35 * SR, DECODE_EVERY = 0.3 * SR, MAX_
 
 ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
 
+let phone = false; // longer audio means more GPU memory (12 s: 320 MB, 8 s: 265 MB), so phones cut earlier
 let live = true, held = []; // recording mode holds segments until stop
 let model, vad, vadState, vadCtx, langs = ["zh", "en"], queue = [], pumping = false, flush = false;
 let rest, buf, speaking, hot, silence, decodedAt, previous, clock; // clock = samples consumed so far
@@ -23,7 +24,8 @@ function reset() {
 }
 const concat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
-async function init({ threads, base }) {
+async function init({ threads, base, phone: small }) {
+  phone = small;
   ort.env.wasm.numThreads = threads;
   const progress = (url, loaded, total) => postMessage({ type: "progress", url, loaded, total });
   const json = async (f) => JSON.parse(new TextDecoder().decode(await fetchCached(SV + f)));
@@ -77,7 +79,7 @@ async function decode(final) {
   const r = await model.transcribe(buf, langs);
   const ms = performance.now() - t;
   if (final) { commit(r.text, r.lang, start, clock - silence); buf = new Float32Array(0); decodedAt = 0; partial("", r.lang, start, ms); return; }
-  const c = live && stableClause(r.tokens, previous);
+  const c = (live || (phone && buf.length > 5 * SR)) && stableClause(r.tokens, previous);
   if (c) {
     commit(c.text, r.lang, start, start + c.cut);
     buf = buf.slice(c.cut);
@@ -108,12 +110,12 @@ async function pump() {
           } else {
             silence = p < 0.35 ? silence + HOP : 0;
             if (silence >= (live ? END_SILENCE : 0.8 * SR)) { await decode(true); speaking = false; hot = 0; }
-            else if (buf.length >= (live ? MAX_SEGMENT : 25 * SR)) { await decode(true); }
+            else if (buf.length >= (phone ? 8 * SR : live ? MAX_SEGMENT : 25 * SR)) { await decode(true); }
           }
         }
       }
       if (flush) { flush = false; if (speaking) await decode(true); for (const h of held) postMessage({ type: "final", ...h }); postMessage({ type: "flushed", empty: !held.length }); held = []; reset(); }
-      else if (speaking && buf.length - decodedAt >= (live ? DECODE_EVERY : SR)) await decode(false);
+      else if (speaking && buf.length - decodedAt >= (!live ? SR : phone ? 0.5 * SR : DECODE_EVERY)) await decode(false);
     }
   } finally { pumping = false; }
 }

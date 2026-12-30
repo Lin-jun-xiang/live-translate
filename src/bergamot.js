@@ -26,8 +26,10 @@ export class Bergamot {
     this.m = module;
     this.service = new module.BlockingService({ cacheSize: 0 });
   }
-  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }. One model per engine. */
+  /** key: "zh-en"; files: { model, lex, vocabs: [shared] | [source, target] }. One model at a time: a second one replaces the first. */
   load(key, { model, lex, vocabs }) {
+    this.model?.delete();
+    this.model = null;
     const mem = (bytes, align) => { const a = new this.m.AlignedMemory(bytes.length, align); a.getByteArrayView().set(bytes); return a; };
     const list = new this.m.AlignedMemoryList();
     for (const v of vocabs) list.push_back(mem(v, 64));

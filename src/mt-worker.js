@@ -6,29 +6,45 @@ const progress = (url, loaded, total) => postMessage({ type: "progress", url, lo
 const path = (s, t) => (s === "en" || t === "en" ? [`${s}-${t}`] : [`${s}-en`, `en-${t}`]);
 let llm, chain = Promise.resolve();
 
-const directions = new Map(); // "zh-en" -> { worker, ready: Promise<(text) => Promise<translated>> }, least recently used first
-let limit = Infinity, base = ""; // each loaded direction takes about 350 MB; phones keep only `limit` of them
-function direction(key) {
-  let d = directions.get(key);
-  if (d) { directions.delete(key); directions.set(key, d); return d.ready; }
-  for (const [old, { worker }] of directions) {
-    if (directions.size < limit) break;
-    worker.terminate(); directions.delete(old);
-  }
+const directions = new Map(); // "zh-en" -> Promise<(text) => Promise<translated>>
+let single = false, base = ""; // an engine takes about 350 MB: phones run one and swap its model (0.6 s)
+let shared = null; // { call, key } of that one engine
+
+function spawn() {
   const worker = new Worker(new URL("./bergamot-worker.js", import.meta.url), { type: "module" });
-  const call = (msg) => new Promise((ok, no) => { // calls are already serialized by `chain`
-    worker.onmessage = ({ data }) => { if (data.type === "progress") postMessage(data); else if (data.type === "done") ok(data.text); else no(new Error(data.message)); };
-    worker.onerror = (e) => no(new Error(e.message || "翻譯引擎載入失敗"));
+  const call = (msg, seconds = 20) => new Promise((ok, no) => { // calls are already serialized by `chain`
+    const timer = setTimeout(() => no(new Error("翻譯逾時")), seconds * 1000);
+    worker.onmessage = ({ data }) => {
+      if (data.type === "progress") return postMessage(data);
+      clearTimeout(timer);
+      if (data.type === "done") ok(data.text); else no(new Error(data.message));
+    };
+    worker.onerror = (e) => { clearTimeout(timer); no(new Error(e.message || "翻譯引擎載入失敗")); };
     worker.postMessage(msg);
   });
-  const ready = call({ type: "load", key, files: registry[key], base }).then(() => (text) => call({ type: "translate", text }));
-  ready.catch(() => { directions.delete(key); worker.terminate(); }); // allow a retry
-  directions.set(key, { worker, ready });
-  return ready;
+  return { call, kill: () => worker.terminate(), key: "" };
+}
+const loadMessage = (key) => ({ type: "load", key, files: registry[key], base });
+
+async function direction(key) {
+  if (single) {
+    const engine = (shared ??= spawn());
+    if (engine.key !== key) {
+      engine.key = "";
+      try { await engine.call(loadMessage(key), 120); engine.key = key; } catch (e) { engine.kill(); shared = null; throw e; }
+    }
+    return (text) => engine.call({ type: "translate", text });
+  }
+  if (!directions.has(key)) {
+    const engine = spawn(), ready = engine.call(loadMessage(key), 600).then(() => (text) => engine.call({ type: "translate", text }));
+    ready.catch(() => { directions.delete(key); engine.kill(); }); // allow a retry
+    directions.set(key, ready);
+  }
+  return directions.get(key);
 }
 
-async function load({ engine, a, b, base: from, limit: max }) {
-  base = from; limit = max ?? Infinity;
+async function load({ engine, a, b, base: from, single: one }) {
+  base = from; single = one;
   if (engine === "hymt") {
     if (!llm) {
       const { pipeline, env } = await import("@huggingface/transformers");
@@ -40,7 +56,7 @@ async function load({ engine, a, b, base: from, limit: max }) {
     }
   } else {
     const keys = [...new Set([...path(a, b), ...path(b, a)])];
-    if (keys.length > limit) { // store the files of every direction now, start engines only as needed
+    if (single) { // store the files of every direction now, start with one
       for (const { model, lex, vocabs } of keys.map((k) => registry[k])) for (const f of [...model, ...lex, ...vocabs.flat()]) await fetchCached(base + f, progress);
       postMessage({ type: "stage", text: "正在啟動翻譯…" });
       await direction(keys[0]);

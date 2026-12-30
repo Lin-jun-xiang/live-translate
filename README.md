@@ -25,7 +25,7 @@ GitHub Pages 不能設定多執行緒所需的標頭，由 `public/coi-sw.js` �
 
 - 邊講邊翻：每 0.3 秒重新辨識，標點之後的內容穩定就先送出該子句（`src/segmenter.js`）。
 - 防回音迴圈：除了瀏覽器消音，也會比對「聽到的」和「正在播放的」（`src/echo.js`）。
-- 手機省記憶體：SenseVoice 的權重直接交給 WebGPU（`scripts/split-asr-graph.mjs`），引擎依序載入，iPhone 一次只留一個翻譯方向；下載可續傳（`src/fetch-cached.js`）。
+- 手機省記憶體：SenseVoice 的權重直接交給 WebGPU（`scripts/split-asr-graph.mjs`），引擎依序載入，手機只開一個翻譯引擎並原地換模型；下載可續傳（`src/fetch-cached.js`）。
 - 翻譯預設用 Chrome 內建，不支援時改用 Bergamot（`src/mt-worker.js`）。
 
 ## 授權

@@ -74,7 +74,7 @@ async function loadEngine(engine, a, b, opening) {
   if (engine === "chrome") {
     try { return (await opening) === "again" ? "again" : engine; } catch (e) { console.warn("Chrome translator unavailable, using Bergamot", e); engine = "bergamot"; }
   }
-  await ask(mt, { type: "load", engine, a, b, base: new URL("./mt/", location.href).href, limit: ios ? 1 : phone ? 2 : undefined });
+  await ask(mt, { type: "load", engine, a, b, base: new URL("./mt/", location.href).href, single: phone });
   return engine;
 }
 
@@ -185,7 +185,7 @@ let mic = null, asrReady = null, ttsReady = null;
 // Each engine starts once. A failed one is thrown away with its memory, so trying again cannot pile up copies.
 const root = new URL("./", location.href).href;
 function loadAsr() {
-  asrReady ??= ask(asr, { type: "init", threads, base: root });
+  asrReady ??= ask(asr, { type: "init", threads, base: root, phone });
   asrReady.catch(() => { asrReady = null; asr.terminate(); asr = newAsr(); asr.onmessage = onAsr; });
   return asrReady;
 }
