@@ -1,3 +1,4 @@
+import "./memory-cap.js"; // must come before ONNX Runtime
 import * as ort from "onnxruntime-web/webgpu";
 import { SenseVoice } from "./sensevoice.js";
 import { stableClause } from "./segmenter.js";
@@ -9,7 +10,6 @@ const SR = 16000, HOP = 512, CTX = 64;
 const PREROLL = 10 * HOP, END_SILENCE = 0.35 * SR, DECODE_EVERY = 0.3 * SR, MAX_SEGMENT = 12 * SR;
 
 ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 let live = true, held = []; // recording mode holds segments until stop
 let model, vad, vadState, vadCtx, langs = ["zh", "en"], queue = [], pumping = false, flush = false;
@@ -23,7 +23,8 @@ function reset() {
 }
 const concat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
-async function init() {
+async function init(threads) {
+  ort.env.wasm.numThreads = threads;
   const progress = (url, loaded, total) => postMessage({ type: "progress", url, loaded, total });
   const json = async (f) => JSON.parse(new TextDecoder().decode(await fetchCached(SV + f)));
   const [prep, config, tok, weights, vadBytes] = await Promise.all([
@@ -114,7 +115,7 @@ async function pump() {
 
 const fail = (e) => postMessage({ type: "error", message: String(e?.message ?? e) });
 onmessage = ({ data: m }) => {
-  if (m.type === "init") init().catch(fail);
+  if (m.type === "init") init(m.threads).catch(fail);
   else if (m.type === "config") ({ langs, live } = m);
   else if (m.type === "audio") { queue.push(m.pcm); pump().catch(fail); }
   else if (m.type === "stop") { flush = true; pump().catch(fail); }

@@ -1,10 +1,19 @@
 // Classic worker: runs the unmodified Furedo-TTS browser SDK off the main thread.
+// Same as src/memory-cap.js: iPhones refuse ONNX Runtime's 4 GB reservation. Speech needs far less.
+WebAssembly.Memory = new Proxy(WebAssembly.Memory, {
+  construct(target, [d]) {
+    if (!d?.shared || !(d.maximum > 8192)) return new target(d);
+    for (const maximum of [8192, 4096]) {
+      try { return new target({ ...d, maximum }); } catch (e) { if (maximum === 4096) throw e; }
+    }
+  },
+});
 importScripts("./furedo/ort/ort.wasm.min.js", "./furedo/frontend_5l.js");
 let tts, chain = Promise.resolve();
-async function init() {
+async function init(threads) {
   const { FuredoTTS } = await import("./furedo/furedo-tts.js");
   ort.env.wasm.wasmPaths = new URL("./furedo/ort/", self.location.href).href;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  ort.env.wasm.numThreads = threads;
   tts = await FuredoTTS.load({ baseUrl: new URL("./furedo/models", self.location.href).href, ort });
   await tts.synthesize("Hello.", { lang: "en" });
 }
@@ -18,7 +27,7 @@ function trim(x) {
 onmessage = ({ data: m }) => {
   chain = chain.then(async () => {
     try {
-      if (m.type === "init") { await init(); postMessage({ type: "ready" }); return; }
+      if (m.type === "init") { await init(m.threads); postMessage({ type: "ready" }); return; }
       const t = performance.now();
       const r = await tts.synthesize(m.text, { lang: m.lang, spk: m.spk, speed: m.speed });
       const pcm = trim(r.wav);

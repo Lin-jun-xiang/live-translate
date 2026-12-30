@@ -165,9 +165,13 @@ if (localStorage.mode === "record") modes[1].checked = true;
 for (const m of modes) m.onchange = () => { localStorage.mode = m.value; idleLabel(); };
 idleLabel();
 
+const phone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const threads = phone || !crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 1); // every thread loads the engine again
 let mic = null, core = null;
 function loadCore() {
-  core ??= Promise.all([ask(asr, { type: "init" }), ask(tts, { type: "init" })]);
+  core ??= phone
+    ? ask(asr, { type: "init", threads }).then(async (info) => [info, await ask(tts, { type: "init", threads })]) // one at a time: lower peak
+    : Promise.all([ask(asr, { type: "init", threads }), ask(tts, { type: "init", threads })]);
   core.catch(() => { core = null; });
   return core;
 }
@@ -189,7 +193,9 @@ async function start() {
   try {
     // Ask for the mic first: there is no point downloading models if it is denied.
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    const [[info], engine] = await Promise.all([loadCore(), loadEngine(want, a, b, opening)]);
+    const [[info], engine] = phone
+      ? [await loadCore(), await loadEngine(want, a, b, opening)]
+      : await Promise.all([loadCore(), loadEngine(want, a, b, opening)]);
     if (engine === "again") {
       stream.getTracks().forEach((t) => t.stop());
       status("第一個語言包已就緒，請再按一次以下載另一個方向（只需一次）");
@@ -220,7 +226,7 @@ async function start() {
     lock(true);
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop());
-    status(e.name === "NotAllowedError" ? "沒有麥克風權限，請在瀏覽器網址列允許後再試。" : `啟動失敗：${e.message}`, true);
+    status(e.name === "NotAllowedError" ? "沒有麥克風權限，請在瀏覽器網址列允許後再試。" : /memory/i.test(e.message) ? `裝置記憶體不足（${e.message}）。請關閉其他分頁和 App 後重新整理再試。` : `啟動失敗：${e.message}`, true);
   }
   loading = false;
   enable(true); $("bar").hidden = true;
