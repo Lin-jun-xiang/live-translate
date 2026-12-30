@@ -1,6 +1,9 @@
 // Download once and keep in CacheStorage in 8 MB parts, so an interrupted download (or a phone that
 // kills the page) resumes where it stopped, and no more than one extra part is ever held in memory.
 const NAME = "live-translate-v3", PART = 8 << 20;
+// Only the big model file from Hugging Face is resumable. GitHub Pages compresses its files (all below this size),
+// so there content-length is not the real length and byte offsets would not line up.
+const RESUMABLE = 3 * PART;
 const cleaned = globalThis.caches?.keys().then((all) => Promise.all(all.filter((k) => /^live-translate-/.test(k) && k !== NAME).map((k) => caches.delete(k)))).catch(() => {});
 
 export async function fetchCached(url, onProgress) {
@@ -25,8 +28,7 @@ export async function fetchCached(url, onProgress) {
   if (loaded && res.status !== 206) loaded = parts = 0; // server ignored the range: start over
   const total = loaded ? bytes.length : +res.headers.get("content-length") || 0;
   if (!loaded) bytes = new Uint8Array(total || 1 << 20);
-  // Only big binaries are resumable: small text may be sent compressed, where content-length is not the real size.
-  if (!loaded && total > 2 * PART) await save("meta", String(total));
+  if (!loaded && total > RESUMABLE) await save("meta", String(total));
   const reader = res.body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
@@ -39,7 +41,7 @@ export async function fetchCached(url, onProgress) {
     onProgress?.(url, loaded, Math.max(total, loaded));
     while (loaded >= (parts + 1) * PART) { await save(`part=${parts}`, bytes.slice(parts * PART, (parts + 1) * PART)); parts++; }
   }
-  if (total > 2 * PART && loaded < total) throw new Error("下載中斷，請再試一次（會從中斷處繼續）");
+  if (total > RESUMABLE && loaded < total) throw new Error("下載中斷，請再試一次（會從中斷處繼續）");
   if (loaded < bytes.length) bytes = bytes.slice(0, loaded);
   if (loaded > parts * PART) await save(`part=${parts}`, bytes.slice(parts * PART));
   await save("meta", String(loaded));
