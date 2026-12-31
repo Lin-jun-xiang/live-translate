@@ -13,6 +13,18 @@ export async function prefetch(url, onProgress) {
   if (!(await cache?.match(`${url}?meta`))) await fetchCached(url, onProgress);
 }
 
+/** The same file as a Blob that refers to the stored copy, so that it can be streamed without being in memory. */
+export async function fetchBlob(url, onProgress) {
+  await prefetch(url, onProgress);
+  const cache = await globalThis.caches?.open(NAME).catch(() => null), meta = await cache?.match(`${url}?meta`), parts = [];
+  if (meta) {
+    const size = +(await meta.text());
+    for (let i = 0; i * PART < size; i++) parts.push((await (await cache.match(`${url}?part=${i}`))?.blob()) ?? new Blob());
+    if (parts.reduce((n, p) => n + p.size, 0) === size) return new Blob(parts);
+  }
+  return new Blob([await fetchCached(url, onProgress)]);
+}
+
 export async function fetchCached(url, onProgress) {
   await cleaned;
   const cache = await globalThis.caches?.open(NAME).catch(() => null);

@@ -10,3 +10,7 @@ WebAssembly.Memory = new Proxy(Native, {
     }
   },
 });
+
+// Chromium stores the machine code of engines loaded with the streaming API and maps all of it back in on the next
+// visit: 300-900 MB for hardly any gain in speed. Compiling from bytes avoids that. (WebKit keeps no such cache.)
+if (navigator.userAgentData) WebAssembly.instantiateStreaming = async (source, imports) => WebAssembly.instantiate(await (await source).arrayBuffer(), imports);

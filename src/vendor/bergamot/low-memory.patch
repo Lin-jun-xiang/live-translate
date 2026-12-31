@@ -1,31 +1,37 @@
 diff --git a/inference/marian-fork/src/common/binary.cpp b/inference/marian-fork/src/common/binary.cpp
-index 02d105c..4bba156 100644
+index 02d105c..e93dc77 100644
 --- a/inference/marian-fork/src/common/binary.cpp
 +++ b/inference/marian-fork/src/common/binary.cpp
-@@ -88,6 +88,31 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+@@ -88,6 +88,37 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
      };
      const char* ptr = get<char>(current, headers[i].dataLength);
  
 +#if defined(WASM)
-+    // The model buffer outlives graph initialization (see TranslationModel::loadBackend), so nothing is unpacked here.
-+    // Embeddings stay in their compact 8-bit form: see isQuantizedWemb().
++    // The model is used where it is: parameters point into the model buffer (see TranslationModel::loadBackend), and
++    // `prepare` brings a matrix into the layout for multiplication in place. Embeddings keep their compact 8-bit
++    // form: see isQuantizedWemb().
 +    if(items[i].name.rfind("special:", 0) != 0) {
-+      const Shape shape = items[i].shape;
-+      const uint64_t length = std::min<uint64_t>(headers[i].dataLength, items[i].size());
 +      ABORT_IF(matchType<intgemm16>(items[i].type), "16-bit models are not supported in wasm");
-+      if(matchType<intgemm8>(items[i].type) && items[i].name.find("Wemb") == std::string::npos)
-+        items[i].fill = [shape, ptr](char* out) { cpu::integer::prepareAndTransposeB<Type::int8>(shape, ptr, out); };
-+      else if(matchType<intgemm8>(items[i].type) && items[i].name.find("_QuantMultA") != std::string::npos) {
-+        items[i].type = Type::float32; // the single number that belongs to the embeddings is stored the same way
-+        items[i].fill = [shape, ptr](char* out) {
-+          io::Item number;
-+          number.shape = shape;
-+          number.bytes->resize(shape.elements() * sizeof(float));
-+          cpu::integer::unquantizeWemb<Type::int8>(number, ptr);
-+          std::copy(number.bytes->begin(), number.bytes->end(), out);
-+        };
-+      } else
-+        items[i].fill = [ptr, length](char* out) { std::copy(ptr, ptr + length, out); };
++      items[i].mapped = true;
++      items[i].ptr = ptr;
++      if(matchType<intgemm8>(items[i].type)) {
++        const Shape shape = items[i].shape;
++        const uint64_t length = headers[i].dataLength;
++        if(items[i].name.find("_QuantMultA") != std::string::npos) {
++          items[i].type = Type::float32;  // the single number that belongs to the embeddings is stored the same way
++          items[i].prepare = [shape](char* data) {
++            ABORT_IF(shape.elements() != 1, "Expected a single number");
++            *(float*)data = *(const int8_t*)data * (1 / *(const float*)(data + 1));
++          };
++        } else if(items[i].name.find("Wemb") == std::string::npos) {
++          items[i].prepare = [shape, length](char* data) {
++            char* copy = (char*)cpu::genericMalloc(512, length);
++            std::copy(data, data + length, copy);
++            cpu::integer::prepareAndTransposeB<Type::int8>(shape, copy, data);
++            cpu::genericFree(copy);
++          };
++        }
++      }
 +      totalBytesLoaded += headers[i].dataLength;
 +      continue;
 +    }
@@ -34,7 +40,7 @@ index 02d105c..4bba156 100644
      if(matchType<intgemm8>(items[i].type)) {
        if(items[i].name.find("Wemb") != std::string::npos) {  // Since Wemb need to be dequantised,
                                                               // we have a special case for them
-@@ -98,7 +123,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+@@ -98,7 +129,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
          cpu::integer::unquantizeWemb<Type::int8>(items[i], ptr);
        } else {
          resize(headers[i].dataLength);
@@ -43,7 +49,7 @@ index 02d105c..4bba156 100644
        }
      } else if(matchType<intgemm16>(items[i].type)) {
        if(items[i].name.find("Wemb") != std::string::npos) {  // Since Wemb need to be dequantised,
-@@ -110,7 +135,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+@@ -110,7 +141,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
          cpu::integer::unquantizeWemb<Type::int16>(items[i], ptr);
        } else {
          resize(headers[i].dataLength);
@@ -53,7 +59,7 @@ index 02d105c..4bba156 100644
      } else {
        resize(headers[i].dataLength);
 diff --git a/inference/marian-fork/src/common/io_item.h b/inference/marian-fork/src/common/io_item.h
-index e5fa9a3..030cae5 100755
+index e5fa9a3..59f486d 100755
 --- a/inference/marian-fork/src/common/io_item.h
 +++ b/inference/marian-fork/src/common/io_item.h
 @@ -3,6 +3,7 @@
@@ -68,8 +74,8 @@ index e5fa9a3..030cae5 100755
  struct Item {
    std::shared_ptr<std::vector<char>> bytes;
    const char* ptr{0};
-+  // If set, the data is not in `bytes`: this writes it straight to its final place, saving a copy of the model.
-+  std::function<void(char*)> fill;
++  // For mapped items: converts the data in place, once, when the parameter is initialized.
++  std::function<void(char*)> prepare;
    bool mapped{false};
  
    std::string name;
@@ -77,7 +83,7 @@ index e5fa9a3..030cae5 100755
    Item(const Item& other)
        : bytes(other.bytes),
          ptr(other.ptr),
-+        fill(other.fill),
++        prepare(other.prepare),
          mapped(other.mapped),
          name(other.name),
          shape(other.shape),
@@ -85,7 +91,7 @@ index e5fa9a3..030cae5 100755
      if(this != &other) {
        bytes = other.bytes;
        ptr = other.ptr;
-+      fill = other.fill;
++      prepare = other.prepare;
        mapped = other.mapped;
        name = other.name;
        shape = other.shape;
@@ -93,7 +99,7 @@ index e5fa9a3..030cae5 100755
    Item(Item&& other) noexcept
        : bytes(std::move(other.bytes)),
          ptr(other.ptr),
-+        fill(other.fill),
++        prepare(other.prepare),
          mapped(other.mapped),
          name(std::move(other.name)),
          shape(std::move(other.shape)),
@@ -101,23 +107,55 @@ index e5fa9a3..030cae5 100755
      if(this != &other) {
        bytes = std::move(other.bytes);
        ptr = other.ptr;
-+      fill = other.fill;
++      prepare = other.prepare;
        mapped = other.mapped;
        name = std::move(other.name);
        shape = std::move(other.shape);
+diff --git a/inference/marian-fork/src/graph/expression_graph.cpp b/inference/marian-fork/src/graph/expression_graph.cpp
+index 7d42e81..68b8459 100644
+--- a/inference/marian-fork/src/graph/expression_graph.cpp
++++ b/inference/marian-fork/src/graph/expression_graph.cpp
+@@ -12,7 +12,11 @@ ExpressionGraph::ExpressionGraph(bool inference)
+ void ExpressionGraph::setDevice(DeviceId deviceId, Ptr<Device> device) {
+   if(!backend_) {
+     backend_ = BackendByDeviceId(deviceId, Config::seed);
++#if defined(WASM)
++    auto params = New<MappedParameters>(defaultElementType_);  // see binary::loadItems
++#else
+     auto params = New<Parameters>(defaultElementType_);
++#endif
+     params->init(backend_);
+     paramsByElementType_[defaultElementType_] = params;
+     
+diff --git a/inference/marian-fork/src/graph/expression_graph.h b/inference/marian-fork/src/graph/expression_graph.h
+index 305f639..d6aec56 100644
+--- a/inference/marian-fork/src/graph/expression_graph.h
++++ b/inference/marian-fork/src/graph/expression_graph.h
+@@ -320,7 +320,11 @@ private:
+     (p, params) = findParams(name, elementType, typeSpecified);
+ 
+     if(!params) {
++#if defined(WASM)
++      params = New<MappedParameters>(elementType);  // they stay in the model buffer: see binary::loadItems
++#else
+       params = New<Parameters>(elementType);
++#endif
+       params->init(backend_);
+       paramsByElementType_.insert({elementType, params});
+     } else {
 diff --git a/inference/marian-fork/src/graph/node_initializers.cpp b/inference/marian-fork/src/graph/node_initializers.cpp
-index 9f7f3dd..7357245 100755
+index 9f7f3dd..4cf330d 100755
 --- a/inference/marian-fork/src/graph/node_initializers.cpp
 +++ b/inference/marian-fork/src/graph/node_initializers.cpp
-@@ -184,6 +184,8 @@ Ptr<NodeInitializer> fromWord2vec(const std::string& file,
- }
- 
- Ptr<NodeInitializer> fromItem(const io::Item& item) {
-+  if(item.fill)
-+    return fromLambda([item](Tensor tensor) { item.fill((char*)tensor->memory()->data()); }, item.type);
-   if(item.mapped) {
-     return fromLambda([item](Tensor tensor) {
-       // @TODO: implement other types, for now croak loudly.
+@@ -197,6 +197,8 @@ Ptr<NodeInitializer> fromItem(const io::Item& item) {
+                "Tensor shape ({}) and shape of mapped item ({}) do not match",
+                tensor->shape(),
+                item.shape);
++      if(item.prepare)
++        item.prepare(const_cast<char*>(item.ptr));
+       auto mp = MemoryPiece::New((uint8_t*)item.ptr, item.size()); // @TODO: this is not properly aligned now
+       tensor->reset(mp);
+     });
 diff --git a/inference/marian-fork/src/graph/node_operators_binary.h b/inference/marian-fork/src/graph/node_operators_binary.h
 index d596619..a781b37 100644
 --- a/inference/marian-fork/src/graph/node_operators_binary.h
@@ -317,3 +355,17 @@ index ed45e91..6d61e7b 100755
    // note: may also be applied to IndexType; works by luck. Fix with fp16
    float* out = out_->data();
    const float* in = in_->data();
+diff --git a/inference/src/translator/translation_model.cpp b/inference/src/translator/translation_model.cpp
+index d447c51..d611d47 100644
+--- a/inference/src/translator/translation_model.cpp
++++ b/inference/src/translator/translation_model.cpp
+@@ -114,7 +114,9 @@ void TranslationModel::loadBackend(size_t idx) {
+ 
+   // Similarly to the scorers, there is an extra copy of the model in the MemoryBundle. Since
+   // the ExpressionGraph is loaded, it is relatively safe to clear this memory.
++#if !defined(WASM)  // there the parameters live in this memory
+   memory_.models.clear();
++#endif
+ }
+ 
+ // Make request process is shared between Async and Blocking workflow of translating.

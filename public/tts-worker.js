@@ -8,13 +8,23 @@ WebAssembly.Memory = new Proxy(WebAssembly.Memory, {
     }
   },
 });
+// Also as there: keep Chromium from storing the machine code.
+if (navigator.userAgentData) WebAssembly.instantiateStreaming = async (source, imports) => WebAssembly.instantiate(await (await source).arrayBuffer(), imports);
 importScripts("./furedo/ort/ort.wasm.min.js", "./furedo/frontend_5l.js");
 let tts, chain = Promise.resolve();
 async function init(threads) {
   const { FuredoTTS } = await import("./furedo/furedo-tts.js");
   ort.env.wasm.wasmPaths = new URL("./furedo/ort/", self.location.href).href;
   ort.env.wasm.numThreads = threads;
-  tts = await FuredoTTS.load({ baseUrl: new URL("./furedo/models", self.location.href).href, ort });
+  // The voice model's weights go straight to their final place: 20-30 MB less, same sound.
+  const { detach } = await import("./onnx-external.js");
+  const create = (model, options) => {
+    let graph;
+    try { ({ graph } = detach(model, "weights")); } catch (e) { console.warn("Loading the voice model whole", e); return ort.InferenceSession.create(model, options); }
+    return ort.InferenceSession.create(graph, { ...options, externalData: [{ path: "weights", data: model }] });
+  };
+  const lean = { env: ort.env, Tensor: ort.Tensor, InferenceSession: { create } };
+  tts = await FuredoTTS.load({ baseUrl: new URL("./furedo/models", self.location.href).href, ort: lean });
   await tts.synthesize("Hello.", { lang: "en" });
 }
 /** Cut leading/trailing silence so consecutive clauses flow and the first word comes sooner. */
