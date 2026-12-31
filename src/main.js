@@ -103,6 +103,7 @@ function onFinal(m) {
   $("log").insertBefore(el, partial);
   const item = { from, to, src: text };
   history.push(item);
+  document.body.classList.add("turns");
   turns.set(id, { el, item, to, since: cfg.live ? wall(m.end) : stoppedAt });
   scroll();
   if (cfg.engine === "chrome") {
@@ -321,6 +322,7 @@ $("clear").onclick = () => {
   stopPlayback();
   for (const el of $("log").querySelectorAll(".turn")) el.remove();
   history.length = 0;
+  document.body.classList.remove("turns");
   drawFace();
   if (!mic) { document.body.classList.remove("talk"); status(""); }
 };

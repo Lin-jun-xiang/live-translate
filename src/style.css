@@ -12,6 +12,7 @@ svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-l
 header { display: flex; align-items: center; padding: 12px 12px 4px 20px; }
 h1 { flex: 1; font-size: 1rem; font-weight: 600; }
 .icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; }
+body:not(.turns) #clear { display: none; } body:not(.turns) #faceClear { visibility: hidden; }
 .icon:hover, .icon[aria-expanded=true] { background: var(--soft); }
 
 #faceOn { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 12px; font-size: .9375rem; font-weight: 500; white-space: nowrap; }
