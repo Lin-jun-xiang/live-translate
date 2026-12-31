@@ -16,9 +16,9 @@ workspace: 128
 max-length-factor: 2.0
 `;
 
-/** Every model needs 300-350 MB. Taking it at once avoids growing, which in some browsers copies everything each time. */
+/** Every model fits in 150 MB. Taking it at once avoids growing, which in some browsers copies everything each time. */
 function reserve() {
-  for (const initial of [5600, 640]) { // pages of 64 KiB
+  for (const initial of [2300, 640]) { // pages of 64 KiB
     try { return new WebAssembly.Memory({ initial, maximum: 32768 }); } catch (e) { if (initial === 640) throw e; }
   }
 }

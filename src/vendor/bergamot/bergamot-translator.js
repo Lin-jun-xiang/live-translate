@@ -702,7 +702,7 @@ function loadBergamot(Module) {
   var tempI64;
 
   var ASM_CONSTS = {
-    1427332($0, $1, $2, $3, $4) {
+    1431028($0, $1, $2, $3, $4) { // live-translate: address in the patched build
       if (!Module.getOrCreateSentenceSegmenter) {
         Module.getOrCreateSentenceSegmenter = (function () {
           let segmenters = new Map();

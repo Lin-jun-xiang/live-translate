@@ -46,6 +46,7 @@ if (!crossOriginIsolated && navigator.serviceWorker && !sessionStorage.coi) {
       <label>翻譯引擎<select id="engine"></select></label>
       <label>聲音<select id="voice"><option value="0">女聲</option><option value="1">男聲</option></select></label>
       <label><span>輪流說話<br><small>播放翻譯時不收音，避免回音。戴耳機可關閉，邊講邊播。</small></span><input type="checkbox" id="half" role="switch"></label>
+      <div class="row"><span>已下載的檔案<br><small id="stored">計算中…</small></span><button id="wipe">刪除</button></div>
     </div>
     <div class="langs">
       <select id="a" aria-label="第一種語言"></select>

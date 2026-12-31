@@ -69,7 +69,9 @@ progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-pr
 footer { width: 100%; max-width: 520px; margin: 0 auto; padding: 0 12px max(12px, env(safe-area-inset-bottom)); text-align: center; }
 #composer { padding: 8px; border: 1px solid var(--line); border-radius: 28px; background: var(--card); box-shadow: 0 8px 30px var(--shadow); text-align: start; }
 #panel { padding: 4px 12px 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
-#panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: .9375rem; }
+#panel label, .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: .9375rem; }
+#wipe { height: 44px; padding: 0 14px; border-radius: 12px; color: var(--error); font-size: .9375rem; }
+#wipe:hover:enabled { background: var(--soft); }
 #panel select { height: 44px; max-width: 60%; color: var(--dim); text-overflow: ellipsis; }
 option { background: var(--card); color: var(--ink); }
 #half { appearance: none; flex: none; width: 46px; height: 26px; margin: 0; border-radius: 13px; background: var(--line); cursor: pointer; }

@@ -191,7 +191,7 @@ function playNow({ id, pcm, ms }) {
 }
 
 // ---------- microphone ----------
-const LOCKED = ["a", "b", "engine"], modes = [...document.querySelectorAll("[name=mode]")];
+const LOCKED = ["a", "b", "engine", "wipe"], modes = [...document.querySelectorAll("[name=mode]")];
 const isLive = () => modes[0].checked;
 /** The orb and the button below it do the same thing. */
 const triggers = [$("mic"), $("action")];
@@ -300,6 +300,22 @@ for (const t of triggers) t.onclick = () => (mic ? stop() : start());
 $("settings").onclick = () => {
   const open = $("panel").hidden;
   $("panel").hidden = !open; $("settings").setAttribute("aria-expanded", open);
+  if (open) showStored();
+};
+async function showStored() {
+  const used = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
+  $("stored").textContent = used === undefined ? "這個瀏覽器不提供用量" : `約 ${(used / 1e6).toFixed(0)} MB，存在瀏覽器裡，每個檔案只存一份`;
+}
+$("wipe").onclick = async () => {
+  if (!confirm("要刪除已下載的模型嗎？下次使用時需要重新下載。")) return;
+  for (const w of [asr, mt, tts]) w.terminate(); // they may still hold the files
+  await Promise.all((await caches.keys().catch(() => [])).map((k) => caches.delete(k)));
+  try {
+    const dir = await navigator.storage.getDirectory();
+    for await (const name of dir.keys()) await dir.removeEntry(name);
+  } catch (e) { console.warn("private file system", e); }
+  delete localStorage.loaded;
+  location.reload();
 };
 $("clear").onclick = () => {
   stopPlayback();

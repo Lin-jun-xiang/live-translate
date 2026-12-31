@@ -1,0 +1,319 @@
+diff --git a/inference/marian-fork/src/common/binary.cpp b/inference/marian-fork/src/common/binary.cpp
+index 02d105c..4bba156 100644
+--- a/inference/marian-fork/src/common/binary.cpp
++++ b/inference/marian-fork/src/common/binary.cpp
+@@ -88,6 +88,31 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+     };
+     const char* ptr = get<char>(current, headers[i].dataLength);
+ 
++#if defined(WASM)
++    // The model buffer outlives graph initialization (see TranslationModel::loadBackend), so nothing is unpacked here.
++    // Embeddings stay in their compact 8-bit form: see isQuantizedWemb().
++    if(items[i].name.rfind("special:", 0) != 0) {
++      const Shape shape = items[i].shape;
++      const uint64_t length = std::min<uint64_t>(headers[i].dataLength, items[i].size());
++      ABORT_IF(matchType<intgemm16>(items[i].type), "16-bit models are not supported in wasm");
++      if(matchType<intgemm8>(items[i].type) && items[i].name.find("Wemb") == std::string::npos)
++        items[i].fill = [shape, ptr](char* out) { cpu::integer::prepareAndTransposeB<Type::int8>(shape, ptr, out); };
++      else if(matchType<intgemm8>(items[i].type) && items[i].name.find("_QuantMultA") != std::string::npos) {
++        items[i].type = Type::float32; // the single number that belongs to the embeddings is stored the same way
++        items[i].fill = [shape, ptr](char* out) {
++          io::Item number;
++          number.shape = shape;
++          number.bytes->resize(shape.elements() * sizeof(float));
++          cpu::integer::unquantizeWemb<Type::int8>(number, ptr);
++          std::copy(number.bytes->begin(), number.bytes->end(), out);
++        };
++      } else
++        items[i].fill = [ptr, length](char* out) { std::copy(ptr, ptr + length, out); };
++      totalBytesLoaded += headers[i].dataLength;
++      continue;
++    }
++#endif
++
+     if(matchType<intgemm8>(items[i].type)) {
+       if(items[i].name.find("Wemb") != std::string::npos) {  // Since Wemb need to be dequantised,
+                                                              // we have a special case for them
+@@ -98,7 +123,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+         cpu::integer::unquantizeWemb<Type::int8>(items[i], ptr);
+       } else {
+         resize(headers[i].dataLength);
+-        cpu::integer::prepareAndTransposeB<Type::int8>(items[i], ptr);
++        cpu::integer::prepareAndTransposeB<Type::int8>(items[i].shape, ptr, items[i].bytes->data());
+       }
+     } else if(matchType<intgemm16>(items[i].type)) {
+       if(items[i].name.find("Wemb") != std::string::npos) {  // Since Wemb need to be dequantised,
+@@ -110,7 +135,7 @@ void loadItems(const void* current, std::vector<io::Item>& items, bool mapped) {
+         cpu::integer::unquantizeWemb<Type::int16>(items[i], ptr);
+       } else {
+         resize(headers[i].dataLength);
+-        cpu::integer::prepareAndTransposeB<Type::int16>(items[i], ptr);
++        cpu::integer::prepareAndTransposeB<Type::int16>(items[i].shape, ptr, items[i].bytes->data());
+       }
+     } else {
+       resize(headers[i].dataLength);
+diff --git a/inference/marian-fork/src/common/io_item.h b/inference/marian-fork/src/common/io_item.h
+index e5fa9a3..030cae5 100755
+--- a/inference/marian-fork/src/common/io_item.h
++++ b/inference/marian-fork/src/common/io_item.h
+@@ -3,6 +3,7 @@
+ #include "common/shape.h"
+ #include "common/types.h"
+ 
++#include <functional>
+ #include <string>
+ 
+ namespace marian {
+@@ -11,6 +12,8 @@ namespace io {
+ struct Item {
+   std::shared_ptr<std::vector<char>> bytes;
+   const char* ptr{0};
++  // If set, the data is not in `bytes`: this writes it straight to its final place, saving a copy of the model.
++  std::function<void(char*)> fill;
+   bool mapped{false};
+ 
+   std::string name;
+@@ -24,6 +27,7 @@ struct Item {
+   Item(const Item& other)
+       : bytes(other.bytes),
+         ptr(other.ptr),
++        fill(other.fill),
+         mapped(other.mapped),
+         name(other.name),
+         shape(other.shape),
+@@ -34,6 +38,7 @@ struct Item {
+     if(this != &other) {
+       bytes = other.bytes;
+       ptr = other.ptr;
++      fill = other.fill;
+       mapped = other.mapped;
+       name = other.name;
+       shape = other.shape;
+@@ -46,6 +51,7 @@ struct Item {
+   Item(Item&& other) noexcept
+       : bytes(std::move(other.bytes)),
+         ptr(other.ptr),
++        fill(other.fill),
+         mapped(other.mapped),
+         name(std::move(other.name)),
+         shape(std::move(other.shape)),
+@@ -59,6 +65,7 @@ struct Item {
+     if(this != &other) {
+       bytes = std::move(other.bytes);
+       ptr = other.ptr;
++      fill = other.fill;
+       mapped = other.mapped;
+       name = std::move(other.name);
+       shape = std::move(other.shape);
+diff --git a/inference/marian-fork/src/graph/node_initializers.cpp b/inference/marian-fork/src/graph/node_initializers.cpp
+index 9f7f3dd..7357245 100755
+--- a/inference/marian-fork/src/graph/node_initializers.cpp
++++ b/inference/marian-fork/src/graph/node_initializers.cpp
+@@ -184,6 +184,8 @@ Ptr<NodeInitializer> fromWord2vec(const std::string& file,
+ }
+ 
+ Ptr<NodeInitializer> fromItem(const io::Item& item) {
++  if(item.fill)
++    return fromLambda([item](Tensor tensor) { item.fill((char*)tensor->memory()->data()); }, item.type);
+   if(item.mapped) {
+     return fromLambda([item](Tensor tensor) {
+       // @TODO: implement other types, for now croak loudly.
+diff --git a/inference/marian-fork/src/graph/node_operators_binary.h b/inference/marian-fork/src/graph/node_operators_binary.h
+index d596619..a781b37 100644
+--- a/inference/marian-fork/src/graph/node_operators_binary.h
++++ b/inference/marian-fork/src/graph/node_operators_binary.h
+@@ -664,7 +664,7 @@ struct ScalarProductNodeOp : public NaryNodeOp {
+ 
+ struct RowsNodeOp : public NaryNodeOp {
+   RowsNodeOp(Expr a, Expr indices)
+-    : NaryNodeOp({a, indices}, newShape(a, indices), a->value_type()) {
++    : NaryNodeOp({a, indices}, newShape(a, indices), a->value_type() == Type::intgemm8 ? Type::float32 : a->value_type()) {
+       matchOrAbort<IndexType>(indices->value_type());
+   }
+ 
+diff --git a/inference/marian-fork/src/layers/generic.cpp b/inference/marian-fork/src/layers/generic.cpp
+index 0c22967..7cf9c71 100755
+--- a/inference/marian-fork/src/layers/generic.cpp
++++ b/inference/marian-fork/src/layers/generic.cpp
+@@ -309,7 +309,7 @@ namespace marian {
+           bool transposed = !isLegacyUntransposedW;
+           Expr aQuantMult = nullptr;
+           Expr bQuantMult = marian::cpu::integer::quantMult<Type::int8>(Wt_);
+-          if (isIntgemm(Wt_->value_type())) {
++          if (isIntgemm(Wt_->value_type()) && !marian::cpu::integer::isQuantizedWemb(Wt_)) {
+             if (graph_->getBackend()->isPrecomputedAlpha()) {
+               aQuantMult = Expression<marian::cpu::integer::fetchAlphaFromModelNodeOp>(Wt_);
+               if (hasBias_ && graph_->getBackend()->isShifted()) {
+diff --git a/inference/marian-fork/src/tensors/cpu/integer_common.h b/inference/marian-fork/src/tensors/cpu/integer_common.h
+index 9156c33..3ee08b2 100644
+--- a/inference/marian-fork/src/tensors/cpu/integer_common.h
++++ b/inference/marian-fork/src/tensors/cpu/integer_common.h
+@@ -108,14 +108,14 @@ template <> struct intgemm_<Type::int16> {using width = fakeGemm::Int16;
+ // For loading architecture agnostic models. We do PrepareAndTranpose, because we already transposed
+ // in our binary format. Then we copy the quantizationMultiplier information at the end
+ template<Type vtype>
+-void prepareAndTransposeB(io::Item& item, const char * input) {
++void prepareAndTransposeB(Shape shape, const char * input, char * output) {
+ #ifdef COMPILE_CPU
+     typedef typename intgemm_<vtype>::type Integer;
+-    Integer * output_tensor = reinterpret_cast<Integer *>(&(*item.bytes->begin()));
++    Integer * output_tensor = reinterpret_cast<Integer *>(output);
+ #ifdef ARM
+     // On arm we do RowM * ColM. Our input already comes transposed due to the way we prepare matrices in the binary
+     // So on arm ALL we need to do is just copy. No need for pre
+-    std::memcpy(output_tensor, reinterpret_cast<const Integer *>(input), sizeof(Integer) * item.shape.elements());
++    std::memcpy(output_tensor, reinterpret_cast<const Integer *>(input), sizeof(Integer) * shape.elements());
+ #else
+     // Sometimes we will end up with misaligned intput (and output) so we can't use them directly.
+     // If this is the case, we will need to temporary allocate aligned memory, copy the results, and then free it
+@@ -124,46 +124,60 @@ void prepareAndTransposeB(io::Item& item, const char * input) {
+         ABORT_IF(intgemm_<vtype>::intgemmType == Type::intgemm16,
+                 "Int16::PrepareBQuantizedTransposed is not implemented for wasm.");
+         int8PrepareBFromQuantizedTransposed(reinterpret_cast<const int8_t *>(input),
+-                                        (Index)rows(item.shape),  //Since we only transposed, but didn't update the shape when constructing the binary 
+-                                        (Index)cols(item.shape), //rows here returns the columns of the transposed input matrix, and cols -> the rows
++                                        (Index)rows(shape),  //Since we only transposed, but didn't update the shape when constructing the binary 
++                                        (Index)cols(shape), //rows here returns the columns of the transposed input matrix, and cols -> the rows
+                                         (int8_t *)output_tensor);
+     #elif defined(USE_INTGEMM)
+         intgemm_<vtype>::width::PrepareBQuantizedTransposed(reinterpret_cast<const Integer *>(input),
+                                                    output_tensor,
+-                                                   rows(item.shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
+-                                                   cols(item.shape)); //rows here returns the columns of the transposed input matrix, and cols -> the rows
++                                                   rows(shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
++                                                   cols(shape)); //rows here returns the columns of the transposed input matrix, and cols -> the rows
+     #endif
+     } else {
+-        Integer * aligned_input = reinterpret_cast<Integer *>(genericMalloc(512, rows(item.shape)*cols(item.shape)*sizeof(Integer)));
+-        std::copy(input, input + rows(item.shape)*cols(item.shape), aligned_input);
+-        Integer * aligned_output = reinterpret_cast<Integer *>(genericMalloc(512, rows(item.shape)*cols(item.shape)*sizeof(Integer)));
++        Integer * aligned_input = reinterpret_cast<Integer *>(genericMalloc(512, rows(shape)*cols(shape)*sizeof(Integer)));
++        std::copy(input, input + rows(shape)*cols(shape), aligned_input);
++        Integer * aligned_output = reinterpret_cast<Integer *>(genericMalloc(512, rows(shape)*cols(shape)*sizeof(Integer)));
+     #if defined(WASM)
+         ABORT_IF(intgemm_<vtype>::intgemmType == Type::intgemm16,
+                 "Int16::PrepareBQuantizedTransposed is not implemented for wasm.");
+         int8PrepareBFromQuantizedTransposed(reinterpret_cast<const int8_t *>(aligned_input),
+-                                        (Index)rows(item.shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
+-                                        (Index)cols(item.shape), //rows here returns the columns of the transposed input matrix, and cols -> the rows
++                                        (Index)rows(shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
++                                        (Index)cols(shape), //rows here returns the columns of the transposed input matrix, and cols -> the rows
+                                         reinterpret_cast<int8_t *>(aligned_output));
+     #elif defined(USE_INTGEMM)
+         intgemm_<vtype>::width::PrepareBQuantizedTransposed(reinterpret_cast<const Integer *>(aligned_input),
+                                                    reinterpret_cast<Integer *>(aligned_output),
+-                                                   rows(item.shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
+-                                                   cols(item.shape)); //rows here returns the columns of the transposed input matrix, and cols -> the rows
++                                                   rows(shape),  //Since we only transposed, but didn't update the shape when constructing the binary, 
++                                                   cols(shape)); //rows here returns the columns of the transposed input matrix, and cols -> the rows
+     #endif
+         // Copy to output tensor
+-        std::copy(aligned_output, aligned_output + rows(item.shape)*cols(item.shape), output_tensor);
++        std::copy(aligned_output, aligned_output + rows(shape)*cols(shape), output_tensor);
+         genericFree(aligned_input);
+         genericFree(aligned_output);
+     }
+ #endif
+     //Copy the quantMult
+-    float quantMult = *(reinterpret_cast<const float *>(reinterpret_cast<const Integer *>(input) + item.shape.elements()));
+-    *(reinterpret_cast<float *>(&(*(output_tensor + item.shape.elements())))) = quantMult;
++    float quantMult = *(reinterpret_cast<const float *>(reinterpret_cast<const Integer *>(input) + shape.elements()));
++    *(reinterpret_cast<float *>(&(*(output_tensor + shape.elements())))) = quantMult;
+ #else // COMPILE_CPU
+     ABORT("Using intgemm models is supported only with -DCOMPILE_CPU=on");
+ #endif
+ }
+ 
++// Embeddings of 8-bit models are kept as they are in the file (row by row, quantization multiplier at the end) and turned
++// into floats only where they are used. This gives the same numbers as unquantizeWemb() at a quarter of the memory.
++inline bool isQuantizedWemb(Expr e) {
++#if defined(WASM)
++    return e->value_type() == Type::intgemm8 && e->type() == "param" && e->name().find("Wemb") != std::string::npos;
++#else
++    return false;
++#endif
++}
++
++inline float wembQuantMult(Tensor t) {
++    return *reinterpret_cast<const float *>(t->data<int8_t>() + t->shape().elements());
++}
++
+ template<Type vtype>
+ void unquantizeWemb(io::Item& item, const char * input) {
+     typedef typename intgemm_<vtype>::type Integer;
+diff --git a/inference/marian-fork/src/tensors/cpu/intgemm_interface.h b/inference/marian-fork/src/tensors/cpu/intgemm_interface.h
+index a842541..f9e2bb9 100644
+--- a/inference/marian-fork/src/tensors/cpu/intgemm_interface.h
++++ b/inference/marian-fork/src/tensors/cpu/intgemm_interface.h
+@@ -95,7 +95,24 @@ bool transposed_; /*This is only used for the output layer which has a different
+ #ifdef COMPILE_CPU
+    return { [=]() {
+       quantMult_ = *child(1)->val()->data();
+-      if (isIntgemm(child(0)->value_type())) {
++      if (isQuantizedWemb(child(0))) {
++  #if defined(WASM)
++        ABORT_IF(!transposed_, "Quantized embeddings can only be used transposed.");
++        // The prepared matrix consists of independent groups of 8 input rows, so a few rows at a time will do.
++        Tensor in = child(0)->val();
++        const size_t width = cols(in), total = rows(in), step = 256;
++        const float unquant = 1 / wembQuantMult(in);
++        const int8_t* from = in->data<int8_t>();
++        float* chunk = reinterpret_cast<float*>(genericMalloc(512, step * width * sizeof(float)));
++        for (size_t at = 0; at < total; at += step) {
++          const size_t n = std::min(step, total - at);
++          for (size_t i = 0; i < n * width; i++)
++            chunk[i] = from[at * width + i] * unquant;
++          int8PrepareBFromTransposed(chunk, quantMult_, 0, width, n, val_->data<int8_t>() + at * width);
++        }
++        genericFree(chunk);
++  #endif
++      } else if (isIntgemm(child(0)->value_type())) {
+         val_ = child(0)->val();
+       } else {
+ #if defined(WASM)
+@@ -262,6 +279,14 @@ struct QuantMultNodeOp : public UnaryNodeOp {
+         *val_->data() = 1024.0f;
+       } else if (child(0)->type() == "intgemmSelectColumnsB") {
+         *val_->data() = std::static_pointer_cast<SelectColumnsBNodeOp<vtype> >(child(0))->quantMult_;
++      } else if (isQuantizedWemb(child(0))) {                    /* what MaxAbsolute would find in the floats */
++        Tensor input = child(0)->val();
++        int largest = 0;
++        const int8_t* from = input->data<int8_t>();
++        const size_t n = input->shape().elements();
++        for (size_t i = 0; i < n; i++)
++          largest = std::max(largest, std::abs((int)from[i]));
++        *val_->data() = 127.0f / (largest * (1 / wembQuantMult(input)));
+       } else if (isIntgemm(child(0)->value_type())) {                    /* So we can template*/
+         typedef typename intgemm_<vtype>::type Integer;
+         *val_->data() = *(reinterpret_cast<float *>(reinterpret_cast<Integer *>(child(0)->val()->data()) + child(0)->val()->shape().elements()));
+@@ -577,7 +602,7 @@ static inline Expr affine(Expr a, Expr b, Expr bias, bool transA, bool transB, f
+   auto aQuant = prepareA<vtype>(transA ? transpose(a) : a, aQuantMult, scale, shiftedBias);
+   Expr bQuantMult = quantMult<vtype>(b);
+   Expr bQuant = nullptr;
+-  if (isIntgemm(bElementType)) {
++  if (isIntgemm(bElementType) && !isQuantizedWemb(b)) {
+     //This is the case where we already run SelectColumnB or we loaded a prepacked model.
+     bQuant = b;
+   } else {
+diff --git a/inference/marian-fork/src/tensors/cpu/tensor_operators.cpp b/inference/marian-fork/src/tensors/cpu/tensor_operators.cpp
+index ed45e91..6d61e7b 100755
+--- a/inference/marian-fork/src/tensors/cpu/tensor_operators.cpp
++++ b/inference/marian-fork/src/tensors/cpu/tensor_operators.cpp
+@@ -560,6 +560,17 @@ void CopyRows(Tensor out_,
+   size_t cols = in_->shape()[-1];
+   size_t rows = indices->size();
+ 
++  if(in_->type() == Type::intgemm8) { // embeddings kept in 8 bits: see isQuantizedWemb()
++    const int8_t* from = in_->data<int8_t>();
++    const float unquant = 1 / *reinterpret_cast<const float*>(from + in_->shape().elements());
++    for(size_t j = 0; j < rows; ++j) {
++      const int8_t* row = from + (size_t)indices->data<IndexType>()[j] * cols;
++      for(size_t i = 0; i < cols; ++i)
++        out_->data()[j * cols + i] = row[i] * unquant;
++    }
++    return;
++  }
++
+   // note: may also be applied to IndexType; works by luck. Fix with fp16
+   float* out = out_->data();
+   const float* in = in_->data();

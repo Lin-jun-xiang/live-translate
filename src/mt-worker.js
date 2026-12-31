@@ -7,7 +7,7 @@ const path = (s, t) => (s === "en" || t === "en" ? [`${s}-${t}`] : [`${s}-en`, `
 let llm, chain = Promise.resolve();
 
 const directions = new Map(); // "zh-en" -> Promise<(text) => Promise<translated>>
-let single = false, base = ""; // an engine takes about 350 MB: phones run one and swap its model (0.6 s)
+let single = false, base = ""; // an engine takes about 150 MB: phones run one and swap its model
 let shared = null; // { call, key } of that one engine
 
 function spawn() {
