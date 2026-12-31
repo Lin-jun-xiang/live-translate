@@ -2,6 +2,14 @@
 
 選兩種語言（中文、英文、日文、韓文），按下語音球開始。會自動判斷是哪一種語言並唸出翻譯。
 
+**線上使用：<https://lin-jun-xiang.github.io/live-translate/>**
+
+| 開始 | 即時翻譯 | 面對面 | 設定 |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/start.webp" width="200" alt="開始畫面：選擇語言與模式"> | <img src="docs/screenshots/live.webp" width="200" alt="即時翻譯：中英對話逐句翻譯"> | <img src="docs/screenshots/face-to-face.webp" width="200" alt="面對面模式：上半部轉向對方，各看各的語言"> | <img src="docs/screenshots/settings.webp" width="200" alt="設定：聲音、輪流說話、已下載的檔案"> |
+
+<sub>實際執行畫面：在電腦版 Chrome 以手機尺寸、播放測試錄音擷取。</sub>
+
 - 即時翻譯：邊聽邊翻，再按一次停止。
 - 錄音翻譯：按一次開始錄音，再按一次結束並輸出翻譯。
 - 面對面：右上角進入，畫面分成上下兩半，上半部轉向對方，各看各的語言。兩種模式都能用。
